@@ -52,7 +52,8 @@ public final class Constants {
     COMPBOT,
     PRACTICEBOT,
     REPLAY,
-    DRIVEBASE_2025
+    DRIVEBASE_2025,
+    DRIVEBASE_2024
   }
 
   /** Frames to skip between processed frames while disabled. Only affects Limelight 4. */
@@ -75,6 +76,8 @@ public final class Constants {
         return SimulationConstants.maxSpeed;
       case DRIVEBASE_2025:
         return Drivebase2025Constants.maxSpeed;
+      case DRIVEBASE_2024:
+        return Drivebase2024Constants.maxSpeed;
       default:
         return PracticeBotConstants.maxSpeed;
     }
@@ -92,6 +95,8 @@ public final class Constants {
         return SimulationConstants.maxAngularVelocity;
       case DRIVEBASE_2025:
         return Drivebase2025Constants.maxAngularVelocity;
+      case DRIVEBASE_2024:
+        return Drivebase2024Constants.maxAngularVelocity;
       default:
         return PracticeBotConstants.maxAngularVelocity;
     }
@@ -121,6 +126,8 @@ public final class Constants {
       robotType = Constants.RobotType.PRACTICEBOT;
     } else if (serialAddress.equals(SerialAddressConstants.DRIVEBASE_2025_SERIAL_ADDRESS)) {
       robotType = Constants.RobotType.DRIVEBASE_2025;
+    } else if (serialAddress.equals(SerialAddressConstants.DRIVEBASE_2024_SERIAL_ADDRESS)) {
+      robotType = Constants.RobotType.DRIVEBASE_2024;
     } else {
       robotType = Constants.RobotType.COMPBOT;
     }
@@ -665,11 +672,94 @@ public final class Constants {
     }
   }
 
+  public static class Drivebase2024Constants {
+    // === MAXIMUMS ===
+    // Free speed is ~5.76 m/s at 12 V (see Drivebase2024.kSpeedAt12Volts).
+    public static final LinearVelocity maxSpeed = MetersPerSecond.of(5.76);
+    public static final AngularVelocity maxAngularVelocity = RevolutionsPerSecond.of(4.0);
+
+    // === CANBUS ===
+    // The 2024 drivebase export puts every device on the roboRIO CAN bus.
+    public static final CANBus CANBUS = RIO_CANBUS;
+
+    // === PLACEHOLDER SHOOTING INFO ===
+    // The 2024 drivebase has no shooter, so these maps are placeholders: this robot config
+    // never fires shooting logic. Kept only so the full repo wiring (SuperStructure, shot
+    // calculators) constructs and logs without throwing.
+    public static final InterpolatingDoubleTreeMap shotHoodAngleMap =
+        new InterpolatingDoubleTreeMap();
+    public static final InterpolatingDoubleTreeMap shotFlywheelSpeedMap =
+        new InterpolatingDoubleTreeMap();
+    public static final InterpolatingDoubleTreeMap timeOfFlightMap =
+        new InterpolatingDoubleTreeMap();
+
+    static {
+      shotHoodAngleMap.put(0.0, 0.0);
+      shotFlywheelSpeedMap.put(0.0, 0.0);
+      timeOfFlightMap.put(0.0, 0.0);
+    }
+
+    // === QUESTNAV POSE SEED ===
+    // QuestNav is seeded to a fixed corner as a backup; QuestNav's AprilTag support may let it
+    // self-locate instead. The seed is offset this far in from the far corner edges. TODO:
+    // measure the Quest headset mount on the 2024 drivebase and use its real robot dimensions.
+    public static final double QUEST_SEED_EDGE_MARGIN_METERS = 0.7;
+
+    public static final double SHOOT_MIN_DISTANCE_METERS = 0.0;
+    public static final double SHOOT_MAX_DISTANCE_METERS = 5.0;
+
+    // === PATHPLANNER CONFIG ===
+    // Geometric values mirror the generated Drivebase2024.java (wheel radius 2 in, drive gearing
+    // 5.357142857142857, module offsets 9.375 in = 0.2381 m). Unlike the 2025 generated file, the
+    // 2024 export keeps FRONT modules at POSITIVE X. Verify before driving.
+    public static final double WHEEL_RADIUS_METERS = 0.0508; // 2 inches (4 in wheel)
+    public static final double MAX_DRIVE_SPEED_MPS = 5.76; // kSpeedAt12Volts
+    public static final double DRIVE_GEARING = 5.357142857142857;
+    public static final double MODULE_OFFSET_METERS = 9.375 * 0.0254; // 9.375 inches
+    public static final double DRIVE_CURRENT_LIMIT_AMPS = 70.0; // supply limit from generated file
+
+    // TODO: Measure the actual robot — these are placeholder starting values for the drivebase.
+    public static final double MASS_KG = 30.0;
+    public static final double MOI = 2.0;
+    public static final double WHEEL_COF = 1.3;
+
+    /**
+     * Creates a hardcoded RobotConfig for the 2024 drivebase.
+     *
+     * <p>Geometric values mirror the generated Drivebase2024.java (front modules at positive X).
+     * Mass/MOI/COF are placeholders — measure before the real auto runs.
+     *
+     * @return RobotConfig for the 2024 drivebase
+     */
+    public static RobotConfig createPathPlannerConfig() {
+      ModuleConfig moduleConfig =
+          new ModuleConfig(
+              WHEEL_RADIUS_METERS,
+              MAX_DRIVE_SPEED_MPS,
+              WHEEL_COF,
+              DCMotor.getKrakenX60Foc(1),
+              DRIVE_GEARING,
+              DRIVE_CURRENT_LIMIT_AMPS,
+              1);
+
+      return new RobotConfig(
+          MASS_KG,
+          MOI,
+          moduleConfig,
+          new Translation2d(MODULE_OFFSET_METERS, MODULE_OFFSET_METERS), // Front Left
+          new Translation2d(MODULE_OFFSET_METERS, -MODULE_OFFSET_METERS), // Front Right
+          new Translation2d(-MODULE_OFFSET_METERS, MODULE_OFFSET_METERS), // Back Left
+          new Translation2d(-MODULE_OFFSET_METERS, -MODULE_OFFSET_METERS)); // Back Right
+    }
+  }
+
   public static final class SerialAddressConstants {
     public static final String WOOD_SERIAL_ADDRESS = "032BE44A";
     public static final String COMP_SERIAL_ADDRESS = "025AE07E";
     public static final String PRACTICE_SERIAL_ADDRESS = "03260AD5";
     // Serial address of the 2025 drivebase RIO (from the AdvantageKit-Swerve-Training repo).
     public static final String DRIVEBASE_2025_SERIAL_ADDRESS = "03126d42";
+    // Serial address of the 2024 drivebase RIO (from the AdvantageKit-Swerve-Training repo).
+    public static final String DRIVEBASE_2024_SERIAL_ADDRESS = "03064DB8";
   }
 }

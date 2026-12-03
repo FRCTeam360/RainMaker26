@@ -71,10 +71,11 @@ public class AutoChooser {
       Supplier<Command> shootAtHubSupplier) {
     List<NamedAutoWithPose> autos = new ArrayList<>();
 
-    // The 2025 drivebase is a drive-only QuestNav test robot: it runs only its own drive-only
-    // autos, so the comp-bot autos (PathPlanner/BLine) are skipped entirely. The deploy folder is
-    // left untouched so those autos stay available for the other robot types.
-    if (Constants.getRobotType() == Constants.RobotType.DRIVEBASE_2025) {
+    // The drivebase test robots are drive-only QuestNav robots: they run only their own
+    // drive-only autos, so the comp-bot autos (PathPlanner/BLine) are skipped entirely. The
+    // deploy folder is left untouched so those autos stay available for the other robot types.
+    if (Constants.getRobotType() == Constants.RobotType.DRIVEBASE_2025
+        || Constants.getRobotType() == Constants.RobotType.DRIVEBASE_2024) {
       for (NamedAutoWithPose drivebaseAuto : new DrivebaseAutos(drivetrain).getNamedAutos()) {
         autoStartingPoses.put(drivebaseAuto.name(), drivebaseAuto.startingPose());
         autos.add(drivebaseAuto);

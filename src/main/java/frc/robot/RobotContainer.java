@@ -21,6 +21,7 @@ import edu.wpi.first.wpilibj2.command.button.CommandXboxController;
 import edu.wpi.first.wpilibj2.command.button.Trigger;
 import frc.robot.Constants.RobotType;
 import frc.robot.generated.CompBotDrivetrain;
+import frc.robot.generated.Drivebase2024;
 import frc.robot.generated.Drivebase2025;
 import frc.robot.generated.PracticeBotDrivetrain;
 import frc.robot.generated.WoodBotDrivetrain;
@@ -277,6 +278,44 @@ public class RobotContainer {
                 PracticeBotDrivetrain.kSpeedAt12Volts.in(MetersPerSecond),
                 0);
         indexerToFlywheelSeconds = Constants.PracticeBotConstants.INDEXER_TO_FLYWHEEL_SECONDS;
+        break;
+      case DRIVEBASE_2024:
+        // 2024 drivebase test robot: QuestNav-only wiring. Everything else is NOOP IO.
+        drivetrain = Drivebase2024.createDrivetrain();
+        flywheel = new Flywheel(new FlywheelIONoop());
+        hood = new Hood(new HoodIONoop());
+        indexer = new Indexer(new IndexerIONoop());
+        vision = new Vision(new VisionIOQuestNav());
+        intakeRoller = new IntakeRoller(new IntakeRollerIONoop());
+        flywheelKicker = new FlywheelKicker(new FlywheelKickerIONoop());
+        intakePivot = new IntakePivot(new IntakePivotIONoop());
+        hopperRoller = new HopperRoller(new HopperRollerIONoop());
+        hopperSensor = new HopperSensor(new HopperSensorIONoop());
+
+        // No shooter hardware on this robot: placeholder shooting info keeps the full repo
+        // wiring (SuperStructure, shot calculators) constructing and logging without throwing.
+        // Nothing here is ever fired in this config.
+        robotShootingInfo =
+            new RobotShootingInfo(
+                Constants.Drivebase2024Constants.shotHoodAngleMap,
+                Constants.Drivebase2024Constants.shotFlywheelSpeedMap,
+                Constants.Drivebase2024Constants.timeOfFlightMap,
+                ShooterConstants.SIM_TO_SHOOTER,
+                Constants.Drivebase2024Constants.SHOOT_MIN_DISTANCE_METERS,
+                Constants.Drivebase2024Constants.SHOOT_MAX_DISTANCE_METERS,
+                Drivebase2024.kSpeedAt12Volts.in(MetersPerSecond),
+                0);
+        robotPassingInfo =
+            new RobotShootingInfo(
+                Constants.Drivebase2024Constants.shotHoodAngleMap,
+                Constants.Drivebase2024Constants.shotFlywheelSpeedMap,
+                Constants.Drivebase2024Constants.timeOfFlightMap,
+                ShooterConstants.SIM_TO_SHOOTER,
+                Constants.Drivebase2024Constants.SHOOT_MIN_DISTANCE_METERS,
+                Constants.Drivebase2024Constants.SHOOT_MAX_DISTANCE_METERS,
+                Drivebase2024.kSpeedAt12Volts.in(MetersPerSecond),
+                0);
+        indexerToFlywheelSeconds = 0.0;
         break;
       case DRIVEBASE_2025:
         // 2025 drivebase test robot: QuestNav-only wiring. Everything else is NOOP IO.
@@ -640,10 +679,11 @@ public class RobotContainer {
     // Drivetrain commands
     // driverCont.leftTrigger().whileTrue(drivetrain.faceHubWhileDriving(driverCont));
 
-    // 2025 drivebase: both reset bindings on the d-pad, so the drivetrain can be zeroed
+    // Drivebase test robots: both reset bindings on the d-pad, so the drivetrain can be zeroed
     // without touching the Quest headset (and the Quest headset can be seeded alone).
     //   up = drivetrain zero, down = QuestNav seed.
-    if (Constants.getRobotType() == RobotType.DRIVEBASE_2025) {
+    if (Constants.getRobotType() == RobotType.DRIVEBASE_2025
+        || Constants.getRobotType() == RobotType.DRIVEBASE_2024) {
       driverCont.povUp().onTrue(drivetrain.zeroCommand());
       driverCont.povDown().onTrue(seedQuestNavCommand());
     } else {
@@ -658,14 +698,15 @@ public class RobotContainer {
    * AprilTag support may make this unnecessary, so it is only a backup.
    */
   private Command seedQuestNavCommand() {
+    // Each drivebase test robot can have its own Quest mount, so use its own seed margin.
+    final double edgeMargin =
+        Constants.getRobotType() == RobotType.DRIVEBASE_2024
+            ? Constants.Drivebase2024Constants.QUEST_SEED_EDGE_MARGIN_METERS
+            : Constants.Drivebase2025Constants.QUEST_SEED_EDGE_MARGIN_METERS;
     return Commands.runOnce(
             () -> {
-              double seedX =
-                  FieldConstants.fieldLength
-                      - Constants.Drivebase2025Constants.QUEST_SEED_EDGE_MARGIN_METERS;
-              double seedY =
-                  FieldConstants.fieldWidth
-                      - Constants.Drivebase2025Constants.QUEST_SEED_EDGE_MARGIN_METERS;
+              double seedX = FieldConstants.fieldLength - edgeMargin;
+              double seedY = FieldConstants.fieldWidth - edgeMargin;
               vision.setPose(new Pose2d(seedX, seedY, Rotation2d.kZero));
             })
         .ignoringDisable(true);

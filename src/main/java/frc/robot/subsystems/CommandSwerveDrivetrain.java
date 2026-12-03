@@ -607,6 +607,8 @@ public class CommandSwerveDrivetrain extends TunerSwerveDrivetrain implements Su
         config = Constants.WoodBotConstants.createPathPlannerConfig();
       } else if (Constants.getRobotType() == Constants.RobotType.DRIVEBASE_2025) {
         config = Constants.Drivebase2025Constants.createPathPlannerConfig();
+      } else if (Constants.getRobotType() == Constants.RobotType.DRIVEBASE_2024) {
+        config = Constants.Drivebase2024Constants.createPathPlannerConfig();
       } else {
         config = RobotConfig.fromGUISettings();
       }
