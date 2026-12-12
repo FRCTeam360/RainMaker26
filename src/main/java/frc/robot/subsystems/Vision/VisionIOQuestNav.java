@@ -25,6 +25,26 @@ public class VisionIOQuestNav implements VisionIO {
 
   private static final int LOW_BATTERY_THRESHOLD_PERCENT = 20;
 
+  /**
+   * End-to-end capture-to-robot latency of a Quest pose frame, in seconds.
+   *
+   * <p>{@link PoseFrame#dataTimestamp()} is the NetworkTables <em>reception</em> time on the
+   * roboRIO, not the time the headset actually captured the pose. On real hardware the Quest VIO
+   * pipeline plus the NetworkTables hop adds roughly 30-80 ms (55 ms is used as the nominal
+   * midpoint). Feeding reception time straight into the pose estimator makes a stale pose look
+   * current, which biases the estimate while the robot is translating or rotating.
+   *
+   * <p>{@code inputs.deviceLatencyMs} ({@link gg.questnav.questnav.QuestNav#getLatency()}) only
+   * covers the NetworkTables transport, so it under-reports the full offset - it is not a
+   * substitute for this constant.
+   *
+   * <p>TODO: measure the real capture-to-robot latency on the robot once QuestNav is running (log
+   * the spread between consecutive {@code dataTimestamp()} values and the robot loop time, and
+   * compare {@link PoseFrame#dataTimestamp()} against a tag-based camera observing the same motion)
+   * and replace this nominal value with the measured one.
+   */
+  private static final double CAPTURE_TO_ROBOT_LATENCY_SECONDS = 0.055;
+
   private final gg.questnav.questnav.QuestNav questNav = new gg.questnav.questnav.QuestNav();
   private final Transform3d robotToQuest = Constants.ROBOT_TO_QUEST;
 
@@ -65,9 +85,13 @@ public class VisionIOQuestNav implements VisionIO {
         continue;
       }
 
+      // Shift the reception timestamp back by the nominal capture latency so the pose estimator
+      // associates this pose with the robot state it was actually captured at.
+      double captureTimestamp = frame.dataTimestamp() - CAPTURE_TO_ROBOT_LATENCY_SECONDS;
+
       inputs.poseObservations[inputs.observationCount++] =
           new PoseObservation(
-              frame.dataTimestamp(), robotPose, 0.0, 0, 0.0, PoseObservationType.QUESTNAV);
+              captureTimestamp, robotPose, 0.0, 0, 0.0, PoseObservationType.QUESTNAV);
     }
   }
 

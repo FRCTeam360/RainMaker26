@@ -754,12 +754,22 @@ public final class Constants {
   }
 
   public static final class SerialAddressConstants {
+    // NOTE: serial case is not consistent across roboRIO models, so these are kept exactly as each
+    // RIO reports them. They are compared with String.equals in Constants.initRobotType(), so the
+    // case is intentional and must match HALUtil.getSerialNumber() byte-for-byte. Do not normalize
+    // one to look like the others: a case mismatch silently falls through to RobotType.COMPBOT and
+    // would build the comp bot drivetrain and IO layers on that chassis.
     public static final String WOOD_SERIAL_ADDRESS = "032BE44A";
     public static final String COMP_SERIAL_ADDRESS = "025AE07E";
     public static final String PRACTICE_SERIAL_ADDRESS = "03260AD5";
-    // Serial address of the 2025 drivebase RIO (from the AdvantageKit-Swerve-Training repo).
+    // Serial address of the 2025 drivebase RIO (from the AdvantageKit-Swerve-Training repo). The
+    // lower-case letters are correct as reported by that RIO - see the case note above.
+    // TODO: confirm this exact string against the physical 2025 drivebase RIO, and re-check it if
+    // that RIO is ever swapped out.
     public static final String DRIVEBASE_2025_SERIAL_ADDRESS = "03126d42";
     // Serial address of the 2024 drivebase RIO (from the AdvantageKit-Swerve-Training repo).
+    // TODO: confirm this exact string against the physical 2024 drivebase RIO, and re-check it if
+    // that RIO is ever swapped out.
     public static final String DRIVEBASE_2024_SERIAL_ADDRESS = "03064DB8";
   }
 }
