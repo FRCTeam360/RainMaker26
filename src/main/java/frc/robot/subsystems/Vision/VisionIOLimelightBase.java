@@ -13,7 +13,6 @@ import frc.robot.utils.FieldConstants;
 import frc.robot.utils.LimelightHelpers;
 import frc.robot.utils.LimelightHelpers.PoseEstimate;
 import frc.robot.utils.LimelightHelpers.RawFiducial;
-import java.util.Arrays;
 import java.util.Optional;
 import java.util.function.DoubleSupplier;
 
@@ -22,9 +21,6 @@ import java.util.function.DoubleSupplier;
  * filtering, and MegaTag2 logic.
  */
 public abstract class VisionIOLimelightBase implements VisionIO {
-  private static final PoseObservation[] NO_OBSERVATIONS = new PoseObservation[0];
-  private static final int[] NO_TAG_IDS = new int[0];
-
   private final NetworkTable table;
   private final String name;
   protected final DoubleSupplier gyroAngleSupplier;
@@ -97,8 +93,8 @@ public abstract class VisionIOLimelightBase implements VisionIO {
         name, gyroAngleSupplier.getAsDouble(), gyroAngleRateSupplier.getAsDouble(), 0, 0, 0, 0);
 
     // Start with no observations until we confirm one is valid
-    inputs.poseObservations = NO_OBSERVATIONS;
-    inputs.tagIds = NO_TAG_IDS;
+    inputs.observationCount = 0;
+    inputs.tagCount = 0;
 
     inputs.hasTarget = getTV() != 0.0;
     inputs.txDeg = getTXRaw();
@@ -134,33 +130,30 @@ public abstract class VisionIOLimelightBase implements VisionIO {
     PoseEstimate poseEstimate = newPoseEstimate.get();
 
     // Collect observed tags and the closest one (used to scale measurement trust)
-    int[] tagIds = new int[poseEstimate.rawFiducials.length];
-    int tagCount = 0;
     double closestTagDistance = Double.MAX_VALUE;
     for (RawFiducial rawFiducial : poseEstimate.rawFiducials) {
       Optional<Pose3d> tagPose = FieldConstants.FIELD_LAYOUT.getTagPose(rawFiducial.id);
       if (tagPose.isEmpty()) continue;
 
-      tagIds[tagCount++] = rawFiducial.id;
+      if (inputs.tagCount >= MAX_TAGS) break;
+      inputs.tagIds[inputs.tagCount++] = rawFiducial.id;
       closestTagDistance = Math.min(closestTagDistance, rawFiducial.distToRobot);
     }
-    if (tagCount == 0) {
+    if (inputs.tagCount == 0) {
       return;
     }
-    inputs.tagIds = Arrays.copyOf(tagIds, tagCount);
 
     double ambiguity = poseEstimate.tagCount == 1 ? poseEstimate.rawFiducials[0].ambiguity : 0.0;
 
-    inputs.poseObservations =
-        new PoseObservation[] {
-          new PoseObservation(
-              poseEstimate.timestampSeconds,
-              new Pose3d(poseEstimate.pose),
-              ambiguity,
-              poseEstimate.tagCount,
-              closestTagDistance,
-              PoseObservationType.MEGATAG_2)
-        };
+    inputs.poseObservations[0] =
+        new PoseObservation(
+            poseEstimate.timestampSeconds,
+            new Pose3d(poseEstimate.pose),
+            ambiguity,
+            poseEstimate.tagCount,
+            closestTagDistance,
+            PoseObservationType.MEGATAG_2);
+    inputs.observationCount = 1;
     updateObservedTagOrientation(inputs);
   }
 

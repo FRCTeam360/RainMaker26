@@ -173,7 +173,8 @@ public class Vision extends SubsystemBase {
       int accepted = 0;
       int rejected = 0;
 
-      for (PoseObservation observation : input.poseObservations) {
+      for (int i = 0; i < input.observationCount; i++) {
+        PoseObservation observation = input.poseObservations[i];
         totalDetections++;
 
         if (shouldReject(observation, input.connected)) {

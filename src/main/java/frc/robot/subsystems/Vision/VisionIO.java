@@ -15,17 +15,35 @@ import org.littletonrobotics.junction.AutoLog;
  * {@link PoseObservationType} so {@code Vision} can apply source-specific filtering and trust.
  */
 public interface VisionIO {
+  /** Maximum number of AprilTags that can be tracked simultaneously. */
+  public static final int MAX_TAGS = 12;
+
+  /** Maximum number of pose observations a single source reports per loop. */
+  public static final int MAX_POSE_OBSERVATIONS = 8;
+
   /** Creates a new VisionIO. */
   @AutoLog
   class VisionIOInputs {
     /** Whether the device is currently reachable. */
     public boolean connected = false;
 
-    /** Pose observations produced by this source since the last update. */
-    public PoseObservation[] poseObservations = new PoseObservation[0];
+    /**
+     * Pose observations produced by this source since the last update. Preallocated; only the first
+     * {@code observationCount} entries are valid.
+     */
+    public PoseObservation[] poseObservations = new PoseObservation[MAX_POSE_OBSERVATIONS];
 
-    /** Tag IDs observed this loop, for logging and visualization. Empty for tagless sources. */
-    public int[] tagIds = new int[0];
+    /** Number of valid entries in {@code poseObservations}. */
+    public int observationCount = 0;
+
+    /**
+     * Tag IDs observed this loop, for logging and visualization. Preallocated; only the first
+     * {@code tagCount} entries are valid. Empty for tagless sources.
+     */
+    public int[] tagIds = new int[MAX_TAGS];
+
+    /** Number of valid entries in {@code tagIds}. */
+    public int tagCount = 0;
 
     // Generic target/debug telemetry (not used for pose estimation)
     public boolean hasTarget = false;

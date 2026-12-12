@@ -12,7 +12,6 @@ import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Pose3d;
 import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.wpilibj.smartdashboard.Field2d;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Supplier;
@@ -31,9 +30,6 @@ import org.photonvision.targeting.PhotonTrackedTarget;
  * a robot pose supplier to know where the simulated camera is on the field.
  */
 public class VisionIOPhotonSim implements VisionIO {
-  private static final PoseObservation[] NO_OBSERVATIONS = new PoseObservation[0];
-  private static final int[] NO_TAG_IDS = new int[0];
-
   private final PhotonCamera camera;
   private final PhotonPoseEstimator photonEstimator;
   private final Supplier<Pose2d> robotPoseSupplier;
@@ -97,8 +93,8 @@ public class VisionIOPhotonSim implements VisionIO {
     inputs.txDeg = 0.0;
     inputs.tyDeg = 0.0;
     inputs.primaryTagId = -1;
-    inputs.tagIds = NO_TAG_IDS;
-    inputs.poseObservations = NO_OBSERVATIONS;
+    inputs.tagCount = 0;
+    inputs.observationCount = 0;
   }
 
   @Override
@@ -110,8 +106,8 @@ public class VisionIOPhotonSim implements VisionIO {
     inputs.connected = true;
     inputs.pipeline = currentPipeline;
     inputs.cameraPose = cameraPoseRobotSpace;
-    inputs.poseObservations = NO_OBSERVATIONS;
-    inputs.tagIds = NO_TAG_IDS;
+    inputs.observationCount = 0;
+    inputs.tagCount = 0;
 
     // Process all unread camera results
     var results = camera.getAllUnreadResults();
@@ -155,8 +151,6 @@ public class VisionIOPhotonSim implements VisionIO {
       EstimatedRobotPose est = visionEst.get();
 
       // Fill in target information and find the closest observed tag
-      int[] tagIds = new int[targets.size()];
-      int tagCount = 0;
       double closestTagDistance = Double.MAX_VALUE;
 
       for (PhotonTrackedTarget target : targets) {
@@ -164,7 +158,8 @@ public class VisionIOPhotonSim implements VisionIO {
         Optional<Pose3d> tagPose = kTagLayout.getTagPose(tagId);
 
         if (tagPose.isEmpty()) continue;
-        tagIds[tagCount++] = tagId;
+        if (inputs.tagCount >= MAX_TAGS) break;
+        inputs.tagIds[inputs.tagCount++] = tagId;
 
         // Calculate distance from robot to tag
         double distance =
@@ -176,21 +171,19 @@ public class VisionIOPhotonSim implements VisionIO {
         closestTagDistance = Math.min(closestTagDistance, distance);
       }
 
-      if (tagCount == 0) {
+      if (inputs.tagCount == 0) {
         return;
       }
-      inputs.tagIds = Arrays.copyOf(tagIds, tagCount);
 
-      inputs.poseObservations =
-          new PoseObservation[] {
-            new PoseObservation(
-                est.timestampSeconds,
-                est.estimatedPose,
-                bestTarget != null ? bestTarget.getPoseAmbiguity() : 0.0,
-                tagCount,
-                closestTagDistance,
-                PoseObservationType.PHOTONVISION)
-          };
+      inputs.poseObservations[0] =
+          new PoseObservation(
+              est.timestampSeconds,
+              est.estimatedPose,
+              bestTarget != null ? bestTarget.getPoseAmbiguity() : 0.0,
+              inputs.tagCount,
+              closestTagDistance,
+              PoseObservationType.PHOTONVISION);
+      inputs.observationCount = 1;
 
       // Update the debug field visualization
       getSimDebugField().getObject("VisionEstimation").setPose(est.estimatedPose.toPose2d());
