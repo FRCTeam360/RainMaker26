@@ -201,3 +201,9 @@ build/reports/spotbugs/
 
 # Python
 __pycache__/
+
+# Stray nested PathPlanner/GUI deploy copies
+src/main/deploy/deploy/
+src/main/deploy/pathplanner/deploy/
+src/main/deploy/pathplanner/paths/deploy/
+/deploy/
