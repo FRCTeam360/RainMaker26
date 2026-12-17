@@ -47,4 +47,9 @@ public interface FlywheelIO {
   public void setDutyCycle(double duty);
 
   public default void updateInputs(FlywheelIOInputs inputs) {}
+
+  /** Returns true when this IO implementation has no physical hardware (Noop). */
+  public default boolean isNoop() {
+    return false;
+  }
 }

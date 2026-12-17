@@ -113,6 +113,21 @@ public class HopperRoller extends SubsystemBase {
     io.setDutyCycle(0.0);
   }
 
+  /** Returns true when this subsystem is backed by physical hardware (not a Noop IO). */
+  public boolean hasHardware() {
+    return !io.isNoop();
+  }
+
+  /** Returns the hopper roller velocity in RPM. */
+  public double getVelocityRpm() {
+    return inputs.velocity;
+  }
+
+  /** Returns the hopper roller motor stator current in amps. */
+  public double getStatorCurrentAmps() {
+    return inputs.statorCurrent;
+  }
+
   public Command setDutyCycleCommand(double dutyCycle) {
     return runEnd(() -> setDutyCycle(dutyCycle), () -> setDutyCycle(0.0));
   }

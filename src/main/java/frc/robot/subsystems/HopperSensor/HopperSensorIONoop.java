@@ -4,4 +4,9 @@
 
 package frc.robot.subsystems.HopperSensor;
 
-public class HopperSensorIONoop implements HopperSensorIO {}
+public class HopperSensorIONoop implements HopperSensorIO {
+  @Override
+  public boolean isNoop() {
+    return true;
+  }
+}

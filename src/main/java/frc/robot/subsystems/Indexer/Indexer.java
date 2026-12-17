@@ -100,6 +100,26 @@ public class Indexer extends StateMachineSubsystem<IndexerIOInputsAutoLogged, In
     io.setDutyCycle(0.0);
   }
 
+  /** Returns true when this subsystem is backed by physical hardware (not a Noop IO). */
+  public boolean hasHardware() {
+    return !io.isNoop();
+  }
+
+  /** Returns the indexer velocity in RPM. */
+  public double getVelocityRpm() {
+    return inputs.velocity;
+  }
+
+  /** Returns the indexer motor stator current in amps. */
+  public double getStatorCurrentAmps() {
+    return inputs.statorCurrent;
+  }
+
+  /** Returns true when the indexer's capacity sensor is activated. */
+  public boolean isSensorActivated() {
+    return inputs.sensorActivated;
+  }
+
   // Command factory methods
 
   public Command setDutyCycleCommand(double value) {

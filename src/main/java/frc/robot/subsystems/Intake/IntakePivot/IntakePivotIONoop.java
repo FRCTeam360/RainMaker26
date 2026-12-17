@@ -20,6 +20,11 @@ public class IntakePivotIONoop implements IntakePivotIO {
   public void disableBrakeMode() {}
 
   @Override
+  public boolean isNoop() {
+    return true;
+  }
+
+  @Override
   public void updateInputs(IntakePivotIOInputs inputs) {
     inputs.connected = true;
   }

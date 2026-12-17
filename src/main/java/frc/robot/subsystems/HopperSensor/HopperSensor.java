@@ -77,6 +77,26 @@ public class HopperSensor extends SubsystemBase {
     return currentState;
   }
 
+  /** Returns the measured distance from the hopper sensor in meters. */
+  public double getDistanceMeters() {
+    return inputs.distanceMeters;
+  }
+
+  /** Returns true when the hopper sensor detects a ball. */
+  public boolean isSensorActivated() {
+    return inputs.sensorActivated;
+  }
+
+  /** Returns true when the hopper sensor is connected. */
+  public boolean isConnected() {
+    return inputs.connected;
+  }
+
+  /** Returns true when this subsystem is backed by physical hardware (not a Noop IO). */
+  public boolean hasHardware() {
+    return !io.isNoop();
+  }
+
   /**
    * Updates the sensor state based on the current wanted state and sensor readings. Called every
    * cycle from periodic().

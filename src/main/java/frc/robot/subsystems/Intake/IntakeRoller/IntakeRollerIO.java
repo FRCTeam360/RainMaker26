@@ -37,4 +37,9 @@ public interface IntakeRollerIO {
   public default void setPID(double kP, double kI, double kD, double kV, double kS) {}
 
   public default void updateInputs(IntakeRollerIOInputs inputs) {}
+
+  /** Returns true when this IO implementation has no physical hardware (Noop). */
+  public default boolean isNoop() {
+    return false;
+  }
 }

@@ -279,6 +279,26 @@ public class IntakePivot extends SubsystemBase {
     return Math.abs(inputs.position - setpoint) < TOLERANCE_DEGREES;
   }
 
+  /** Returns the measured pivot position in degrees. */
+  public double getPositionDegrees() {
+    return inputs.position;
+  }
+
+  /** Returns the pivot motor stator current in amps. */
+  public double getStatorCurrentAmps() {
+    return inputs.statorCurrent;
+  }
+
+  /** Returns true when the pivot motor is connected. */
+  public boolean isConnected() {
+    return inputs.connected;
+  }
+
+  /** Returns true when this subsystem is backed by physical hardware (not a Noop IO). */
+  public boolean hasHardware() {
+    return !io.isNoop();
+  }
+
   public void setDutyCycle(double value) {
     io.setDutyCycle(value);
   }

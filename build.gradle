@@ -98,7 +98,7 @@ spotless {
     java {
         target fileTree(".") {
             include "**/*.java"
-            exclude "**/build/**", "**/build-*/**", ".*/**", "**/BuildConstants.java"
+            exclude "**/build/**", "**/build-*/**", ".*/**", "**/BuildConstants.java", "**/SystemCheckBaselines.java"
         }
         toggleOffOn()
         googleJavaFormat()

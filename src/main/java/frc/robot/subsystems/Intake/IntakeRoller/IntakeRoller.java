@@ -240,6 +240,31 @@ public class IntakeRoller extends SubsystemBase {
     this.setDutyCycle(0.0);
   }
 
+  /** Returns true when this subsystem is backed by physical hardware (not a Noop IO). */
+  public boolean hasHardware() {
+    return !io.isNoop();
+  }
+
+  /**
+   * Returns the velocity of a roller motor in RPM.
+   *
+   * @param index motor index (0 or 1)
+   * @return measured velocity in RPM, or 0 if the index is out of range
+   */
+  public double getVelocityRpm(int index) {
+    return index >= 0 && index < inputs.velocity.length ? inputs.velocity[index] : 0.0;
+  }
+
+  /**
+   * Returns the stator current of a roller motor in amps.
+   *
+   * @param index motor index (0 or 1)
+   * @return measured stator current in amps, or 0 if the index is out of range
+   */
+  public double getStatorCurrentAmps(int index) {
+    return index >= 0 && index < inputs.statorCurrent.length ? inputs.statorCurrent[index] : 0.0;
+  }
+
   // Command factory methods
 
   public Command setDutyCycleCommand(double value) {

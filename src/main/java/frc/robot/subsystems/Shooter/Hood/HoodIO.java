@@ -28,4 +28,9 @@ public interface HoodIO {
   public void setPositionAggressive(double position);
 
   public void setZero();
+
+  /** Returns true when this IO implementation has no physical hardware (Noop). */
+  public default boolean isNoop() {
+    return false;
+  }
 }

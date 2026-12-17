@@ -6,4 +6,9 @@ public class IntakeRollerIONoop implements IntakeRollerIO {
   public void setVelocity(double velocity) {}
 
   public void stop() {}
+
+  @Override
+  public boolean isNoop() {
+    return true;
+  }
 }

@@ -189,6 +189,21 @@ public class Hood extends SubsystemBase {
     io.setDutyCycle(0);
   }
 
+  /** Returns true when this subsystem is backed by physical hardware (not a Noop IO). */
+  public boolean hasHardware() {
+    return !io.isNoop();
+  }
+
+  /** Returns the hood motor stator current in amps. */
+  public double getStatorCurrentAmps() {
+    return inputs.statorCurrent;
+  }
+
+  /** Returns true when the hood motor is connected. */
+  public boolean isConnected() {
+    return inputs.connected;
+  }
+
   // Command factory methods
 
   public Command setDutyCycleCommand(double value) {

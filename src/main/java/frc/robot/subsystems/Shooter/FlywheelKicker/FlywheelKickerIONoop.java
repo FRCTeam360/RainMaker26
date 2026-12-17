@@ -8,4 +8,9 @@ public class FlywheelKickerIONoop implements FlywheelKickerIO {
   public void setSpinupVelocityControl(double rpm) {}
 
   public void setHoldVelocityControl(double rpm) {}
+
+  @Override
+  public boolean isNoop() {
+    return true;
+  }
 }

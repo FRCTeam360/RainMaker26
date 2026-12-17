@@ -304,6 +304,41 @@ public class Flywheel extends SubsystemBase {
     io.setDutyCycle(0.0);
   }
 
+  /** Returns true when this subsystem is backed by physical hardware (not a Noop IO). */
+  public boolean hasHardware() {
+    return !io.isNoop();
+  }
+
+  /**
+   * Returns the velocity of a flywheel motor in RPM.
+   *
+   * @param index motor index (0 = right, 1 = left)
+   * @return measured velocity in RPM, or 0 if the index is out of range
+   */
+  public double getVelocityRpm(int index) {
+    return index >= 0 && index < inputs.velocities.length ? inputs.velocities[index] : 0.0;
+  }
+
+  /**
+   * Returns the stator current of a flywheel motor in amps.
+   *
+   * @param index motor index (0 = right, 1 = left)
+   * @return measured stator current in amps, or 0 if the index is out of range
+   */
+  public double getStatorCurrentAmps(int index) {
+    return index >= 0 && index < inputs.statorCurrents.length ? inputs.statorCurrents[index] : 0.0;
+  }
+
+  /**
+   * Returns whether a flywheel motor is connected.
+   *
+   * @param index motor index (0 = right, 1 = left)
+   * @return true if the motor is connected
+   */
+  public boolean isConnected(int index) {
+    return index >= 0 && index < inputs.connected.length && inputs.connected[index];
+  }
+
   public Command setDutyCycleCommand(double value) {
     return this.setDutyCycleCommand(() -> value);
   }

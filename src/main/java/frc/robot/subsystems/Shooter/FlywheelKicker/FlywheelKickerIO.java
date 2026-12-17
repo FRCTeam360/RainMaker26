@@ -21,6 +21,11 @@ public interface FlywheelKickerIO {
 
   public default void updateInputs(FlywheelKickerIOInputs inputs) {}
 
+  /** Returns true when this IO implementation has no physical hardware (Noop). */
+  public default boolean isNoop() {
+    return false;
+  }
+
   public void setDutyCycle(double dutyCycle);
 
   public void setVelocity(double rpm);

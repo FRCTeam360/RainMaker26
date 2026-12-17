@@ -22,4 +22,9 @@ public interface HopperRollerIO {
   public void setDutyCycle(double dutyCycle);
 
   public void setVelocity(double rpm);
+
+  /** Returns true when this IO implementation has no physical hardware (Noop). */
+  public default boolean isNoop() {
+    return false;
+  }
 }

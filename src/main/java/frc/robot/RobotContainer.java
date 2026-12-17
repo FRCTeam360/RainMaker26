@@ -19,6 +19,9 @@ import edu.wpi.first.wpilibj2.command.InstantCommand;
 import edu.wpi.first.wpilibj2.command.button.CommandXboxController;
 import edu.wpi.first.wpilibj2.command.button.Trigger;
 import frc.robot.Constants.RobotType;
+import frc.robot.SystemCheck.SystemCheck;
+import frc.robot.SystemCheck.SystemCheckFactory;
+import frc.robot.SystemCheck.SystemCheckMode;
 import frc.robot.generated.CompBotDrivetrain;
 import frc.robot.generated.PracticeBotDrivetrain;
 import frc.robot.generated.WoodBotDrivetrain;
@@ -111,6 +114,8 @@ public class RobotContainer {
   private HopperSensor hopperSensor;
   private FlywheelKicker flywheelKicker;
   private SuperStructure superStructure;
+  private SystemCheck systemCheck;
+  private Command activeSystemCheckCommand;
 
   private ShotCalculator hubShotCalculator;
   private ShotCalculator passCalculator;
@@ -365,6 +370,16 @@ public class RobotContainer {
             drivetrain::getPosition,
             robotShootingInfo.robotToShooter(),
             indexerToFlywheelSeconds);
+    systemCheck =
+        SystemCheckFactory.create(
+            intakeRoller,
+            indexer,
+            flywheelKicker,
+            flywheel,
+            hood,
+            intakePivot,
+            hopperRoller,
+            hopperSensor);
     registerPathplannerCommand(
         "basic intake", superStructure.setIntakeStateCommand(IntakeWantedStates.INTAKING));
     registerPathplannerCommand("shoot at hub", shootAtHubCommand());
@@ -626,33 +641,40 @@ public class RobotContainer {
     driverCont.b().and(isIndependentMode).whileTrue(hopperRoller.setDutyCycleCommand(-0.2));
 
     driverCont.start().and(isIndependentMode).whileTrue(flywheel.setDutyCycleCommand(0.2));
-    driverCont.back().and(isIndependentMode).onTrue(runSystemsTest());
+    driverCont.back().and(isIndependentMode).onTrue(systemCheckCommand(SystemCheckMode.CHECK));
+    driverCont
+        .leftStick()
+        .and(isIndependentMode)
+        .onTrue(systemCheckCommand(SystemCheckMode.CAPTURE));
   }
 
+  /**
+   * Builds the system check command for the given mode and remembers it so it can be cancelled on
+   * disable.
+   *
+   * @param mode capture (log-only baseline collection) or check (evaluate baselines)
+   * @return command that runs the system check
+   */
+  private Command systemCheckCommand(SystemCheckMode mode) {
+    activeSystemCheckCommand = systemCheck.runAllCommand(mode);
+    return activeSystemCheckCommand;
+  }
+
+  /**
+   * Runs the system check in CHECK mode against generated baselines.
+   *
+   * @return command that runs the system check
+   */
   Command runSystemsTest() {
-    return Commands.waitSeconds(0.1)
-        .andThen(Commands.waitSeconds(1.0).deadlineFor(intakePivot.setPositionCommand(() -> 96.0)))
-        .andThen(Commands.waitSeconds(1.0).deadlineFor(intakeRoller.setVelocityCommand(3000.0)))
-        .andThen(Commands.waitSeconds(1.0).deadlineFor(intakeRoller.setDutyCycleCommand(-0.6)))
-        .andThen(Commands.waitSeconds(0.1).deadlineFor(intakeRoller.setDutyCycleCommand(0)))
-        .andThen(Commands.waitSeconds(1.0).deadlineFor(indexer.setDutyCycleCommand(0.2)))
-        .andThen(Commands.waitSeconds(1.0).deadlineFor(indexer.setDutyCycleCommand(-0.2)))
-        .andThen(Commands.waitSeconds(0.1).deadlineFor(indexer.setDutyCycleCommand(0)))
-        .andThen(Commands.waitSeconds(1.0).deadlineFor(hood.setPositionCommand(40.0)))
-        .andThen(Commands.waitSeconds(1.0).deadlineFor(hood.setPositionCommand(0.0)))
-        .andThen(Commands.waitSeconds(1.0).deadlineFor(flywheelKicker.setDutyCycleCommand(0.2)))
-        .andThen(Commands.waitSeconds(1.0).deadlineFor(flywheelKicker.setDutyCycleCommand(-0.2)))
-        .andThen(Commands.waitSeconds(0.1).deadlineFor(flywheelKicker.setDutyCycleCommand(0)))
-        .andThen(Commands.waitSeconds(1.0).deadlineFor(hopperRoller.setDutyCycleCommand(0.2)))
-        .andThen(Commands.waitSeconds(1.0).deadlineFor(hopperRoller.setDutyCycleCommand(-0.2)))
-        .andThen(Commands.waitSeconds(0.1).deadlineFor(hopperRoller.setDutyCycleCommand(0)))
-        .andThen(Commands.waitSeconds(1.0).deadlineFor(flywheel.setDutyCycleCommand(0.2)))
-        .andThen(Commands.waitSeconds(0.1).deadlineFor(flywheel.setDutyCycleCommand(0)))
-        .andThen(Commands.waitSeconds(1.0).deadlineFor(intakePivot.setPositionCommand(() -> 0.0)));
+    return systemCheckCommand(SystemCheckMode.CHECK);
   }
 
   /** Stops all subsystems safely when the robot is disabled. */
   public void onDisable() {
+    if (activeSystemCheckCommand != null) {
+      activeSystemCheckCommand.cancel();
+      activeSystemCheckCommand = null;
+    }
     superStructure.setControlState(ControlState.SUPERSTRUCTURE);
     superStructure.setWantedSuperState(SuperWantedStates.IDLE);
     superStructure.setIntakeState(IntakeWantedStates.IDLE);

@@ -34,4 +34,9 @@ public interface IntakePivotIO {
   public void enableBrakeMode();
 
   public void disableBrakeMode();
+
+  /** Returns true when this IO implementation has no physical hardware (Noop). */
+  public default boolean isNoop() {
+    return false;
+  }
 }

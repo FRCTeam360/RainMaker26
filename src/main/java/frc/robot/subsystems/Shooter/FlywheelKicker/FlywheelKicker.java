@@ -223,6 +223,21 @@ public class FlywheelKicker extends SubsystemBase {
     io.setDutyCycle(0.0);
   }
 
+  /** Returns true when this subsystem is backed by physical hardware (not a Noop IO). */
+  public boolean hasHardware() {
+    return !io.isNoop();
+  }
+
+  /** Returns the kicker velocity in RPM. */
+  public double getVelocityRpm() {
+    return inputs.velocity;
+  }
+
+  /** Returns the kicker motor stator current in amps. */
+  public double getStatorCurrentAmps() {
+    return inputs.statorCurrent;
+  }
+
   // Command factory methods
 
   public Command setDutyCycleCommand(double value) {

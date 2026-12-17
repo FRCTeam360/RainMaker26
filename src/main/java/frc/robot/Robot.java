@@ -50,6 +50,7 @@ public class Robot extends LoggedRobot {
           case 1 -> "Uncommitted changes";
           default -> "Unknown";
         });
+    Logger.recordMetadata("RobotType", Constants.getRobotType().name());
 
     if (isReal()) {
       if (RobotUtils.isUsbWriteable()) {
