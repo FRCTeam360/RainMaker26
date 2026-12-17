@@ -115,7 +115,8 @@ public class RobotContainer {
   private FlywheelKicker flywheelKicker;
   private SuperStructure superStructure;
   private SystemCheck systemCheck;
-  private Command activeSystemCheckCommand;
+  private Command checkRunCommand;
+  private Command captureRunCommand;
 
   private ShotCalculator hubShotCalculator;
   private ShotCalculator passCalculator;
@@ -641,23 +642,11 @@ public class RobotContainer {
     driverCont.b().and(isIndependentMode).whileTrue(hopperRoller.setDutyCycleCommand(-0.2));
 
     driverCont.start().and(isIndependentMode).whileTrue(flywheel.setDutyCycleCommand(0.2));
-    driverCont.back().and(isIndependentMode).onTrue(systemCheckCommand(SystemCheckMode.CHECK));
-    driverCont
-        .leftStick()
-        .and(isIndependentMode)
-        .onTrue(systemCheckCommand(SystemCheckMode.CAPTURE));
-  }
-
-  /**
-   * Builds the system check command for the given mode and remembers it so it can be cancelled on
-   * disable.
-   *
-   * @param mode capture (log-only baseline collection) or check (evaluate baselines)
-   * @return command that runs the system check
-   */
-  private Command systemCheckCommand(SystemCheckMode mode) {
-    activeSystemCheckCommand = systemCheck.runAllCommand(mode);
-    return activeSystemCheckCommand;
+    // Kept as fields so onDisable() can cancel whichever run is actually in flight.
+    checkRunCommand = systemCheck.runAllCommand(SystemCheckMode.CHECK);
+    driverCont.back().and(isIndependentMode).onTrue(checkRunCommand);
+    captureRunCommand = systemCheck.runAllCommand(SystemCheckMode.CAPTURE);
+    driverCont.leftStick().and(isIndependentMode).onTrue(captureRunCommand);
   }
 
   /**
@@ -666,14 +655,16 @@ public class RobotContainer {
    * @return command that runs the system check
    */
   Command runSystemsTest() {
-    return systemCheckCommand(SystemCheckMode.CHECK);
+    return systemCheck.runAllCommand(SystemCheckMode.CHECK);
   }
 
   /** Stops all subsystems safely when the robot is disabled. */
   public void onDisable() {
-    if (activeSystemCheckCommand != null) {
-      activeSystemCheckCommand.cancel();
-      activeSystemCheckCommand = null;
+    if (checkRunCommand != null) {
+      checkRunCommand.cancel();
+    }
+    if (captureRunCommand != null) {
+      captureRunCommand.cancel();
     }
     superStructure.setControlState(ControlState.SUPERSTRUCTURE);
     superStructure.setWantedSuperState(SuperWantedStates.IDLE);

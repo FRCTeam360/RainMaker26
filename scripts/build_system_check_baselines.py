@@ -9,12 +9,17 @@ Usage:
     python scripts/build_system_check_baselines.py                 # use logs/*.wpilog
     python scripts/build_system_check_baselines.py logs/a.wpilog logs/b.wpilog
     python scripts/build_system_check_baselines.py --robot-type COMPBOT --min-runs 5
+    python scripts/build_system_check_baselines.py --verbose       # per-log parse timing
 
 Workflow:
     1. Run the system check in CAPTURE mode on a known-good robot (several times, varying battery
        charge / load). Optionally pull logs with scripts/fetch_recent_logs.py.
     2. Run this script and review the report (docs/system-check-baselines.md).
     3. Commit the regenerated SystemCheckBaselines.java and report.
+
+AdvantageKit logs store outputs under a "/RealOutputs/" table and metadata under "/RealMetadata/";
+the output-table prefix (and any leading slash) is stripped while parsing, so logs pulled from the
+robot and unprefixed test fixtures both work.
 
 One well-formed capture run per log file is assumed; if a log contains multiple runs, only the
 last logged value of each metric is used.
@@ -26,6 +31,7 @@ import re
 import statistics
 import struct
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -67,6 +73,8 @@ ROBOT_TYPES = ("COMPBOT", "PRACTICEBOT", "WOODBOT")
 
 METRIC_VALUE_PATTERN = re.compile(r"^SystemCheck/Steps/([^/]+)/Metrics/([^/]+)/Value$")
 
+DOUBLE_STRUCT = struct.Struct("<d")
+
 WPILOG_MAGIC = b"WPILOG"
 WPILOG_HEADER_PREFIX_LEN = 12
 MIN_WPILOG_VERSION = 0x0100
@@ -74,6 +82,18 @@ MIN_WPILOG_VERSION = 0x0100
 CONTROL_START = 0
 CONTROL_FINISH = 1
 CONTROL_SET_METADATA = 2
+
+# AdvantageKit's LogTable root prefix is "/", so it writes outputs under "/RealOutputs/" and
+# metadata under "/RealMetadata/". Real robot logs therefore name our keys
+# "/RealOutputs/SystemCheck/Mode" and "/RealMetadata/RobotType". The output-table prefix (and any
+# leading slash) is stripped while parsing so prefixed (AdvantageKit) and bare (test fixture) names
+# resolve to the same key. Replay tables are deliberately left alone so a replay log cannot be
+# mistaken for a capture run from the robot.
+ENTRY_PREFIXES = (
+    "/RealOutputs/",
+    "RealOutputs/",
+    "/",
+)
 
 MODE_KEY = "SystemCheck/Mode"
 ROBOT_TYPE_KEY = "SystemCheck/RobotType"
@@ -83,6 +103,17 @@ METADATA_ROBOT_TYPE_KEY = "RealMetadata/RobotType"
 
 class WPILogFormatError(Exception):
     """Raised when a .wpilog file cannot be parsed."""
+
+
+def read_uint(data, offset, length):
+    """Reads a little-endian unsigned int of 1-4 bytes without allocating a slice."""
+    if length == 1:
+        return data[offset]
+    if length == 2:
+        return data[offset] | (data[offset + 1] << 8)
+    if length == 3:
+        return data[offset] | (data[offset + 1] << 8) | (data[offset + 2] << 16)
+    return int.from_bytes(data[offset : offset + 4], "little")
 
 
 def read_inner_string(data, offset):
@@ -112,6 +143,14 @@ def decode_value(entry_type, data):
     return None
 
 
+def normalize_entry_name(name):
+    """Strips the AdvantageKit table prefix from a WPILog entry name."""
+    for prefix in ENTRY_PREFIXES:
+        if name.startswith(prefix):
+            return name[len(prefix) :]
+    return name
+
+
 def is_interesting_entry(name):
     """Only track entries needed to evaluate and extract system check runs."""
     if name in (MODE_KEY, ROBOT_TYPE_KEY, COMPLETED_KEY, METADATA_ROBOT_TYPE_KEY):
@@ -119,11 +158,17 @@ def is_interesting_entry(name):
     return METRIC_VALUE_PATTERN.match(name) is not None
 
 
-def read_wpilog(path):
+def read_wpilog(path, stats=None):
     """Parse a WPILog file.
 
-    Returns a dict of interesting entry name -> last decoded value. Only entries needed for
-    system check capture extraction are retained to keep memory bounded on large logs.
+    Returns a dict of interesting entry name -> last decoded value. Entry names are normalized by
+    normalize_entry_name() so AdvantageKit's "/RealOutputs/" prefix and leading "/" are stripped
+    (metadata keeps the "RealMetadata/" table name). Only entries needed for system check capture
+    extraction are retained to keep memory bounded on large logs.
+
+    Whether an entry is interesting is decided once when its CONTROL_START record is parsed, so the
+    per-record loop only does a dict lookup (no string/regex work per record). If stats is a dict it
+    is populated with "bytes" and "records" counts.
     """
     data = Path(path).read_bytes()
     if len(data) < WPILOG_HEADER_PREFIX_LEN or data[:6] != WPILOG_MAGIC:
@@ -135,31 +180,30 @@ def read_wpilog(path):
     pos = WPILOG_HEADER_PREFIX_LEN + extra_len
     size = len(data)
 
-    entries = {}  # entry id -> (name, type)
+    # entry id -> (normalized name, type) for interesting entries, None for everything else
+    entries = {}
     values = {}
+    record_count = 0
 
     while pos < size:
         len_byte = data[pos]
         entry_len = (len_byte & 0x3) + 1
         size_len = ((len_byte >> 2) & 0x3) + 1
         timestamp_len = ((len_byte >> 4) & 0x7) + 1
-        header_len = 1 + entry_len + size_len + timestamp_len
-        header_end = pos + header_len
-        if header_end > size:
+        payload_start = pos + 1 + entry_len + size_len + timestamp_len
+        if payload_start > size:
             break
-        entry_id = int.from_bytes(data[pos + 1 : pos + 1 + entry_len], "little")
-        record_size = int.from_bytes(
-            data[pos + 1 + entry_len : pos + 1 + entry_len + size_len], "little"
-        )
-        payload_start = header_end
+        entry_id = read_uint(data, pos + 1, entry_len)
+        record_size = read_uint(data, pos + 1 + entry_len, size_len)
         payload_end = payload_start + record_size
         if payload_end > size:
             break
-        payload = data[payload_start:payload_end]
         pos = payload_end
+        record_count += 1
 
         if entry_id == 0:
-            # Control record
+            # Control record (rare, so slicing the payload is fine)
+            payload = data[payload_start:payload_end]
             if not payload:
                 continue
             control_type = payload[0]
@@ -170,7 +214,8 @@ def read_wpilog(path):
                     entry_type, offset = read_inner_string(payload, offset)
                 except WPILogFormatError:
                     continue
-                entries[new_id] = (name, entry_type)
+                name = normalize_entry_name(name)
+                entries[new_id] = (name, entry_type) if is_interesting_entry(name) else None
             elif control_type == CONTROL_FINISH and len(payload) >= 5:
                 finished_id = int.from_bytes(payload[1:5], "little")
                 entries.pop(finished_id, None)
@@ -183,26 +228,38 @@ def read_wpilog(path):
         if entry is None:
             continue
         name, entry_type = entry
-        if not is_interesting_entry(name):
-            continue
-        value = decode_value(entry_type, payload)
+        if entry_type == "double" and record_size >= DOUBLE_STRUCT.size:
+            value = DOUBLE_STRUCT.unpack_from(data, payload_start)[0]
+        else:
+            value = decode_value(entry_type, data[payload_start:payload_end])
         if value is not None:
             values[name] = value
 
+    if stats is not None:
+        stats["bytes"] = size
+        stats["records"] = record_count
     return values
 
 
-def extract_capture_run(path):
+def extract_capture_run(path, verbose=False):
     """Extract one capture run from a log.
 
     Returns a dict with robot_type, mode, completed, metrics ({step: {metric: value}}),
-    or None if the log is not a usable capture run.
+    or None if the log is not a usable capture run. When verbose is true, a one-line parse summary
+    (size, record count, elapsed time) is printed for every log.
     """
+    stats = {}
+    started = time.perf_counter()
     try:
-        values = read_wpilog(path)
+        values = read_wpilog(path, stats)
     except (OSError, WPILogFormatError) as error:
         print(f"WARNING: skipping {Path(path).name}: {error}", file=sys.stderr)
         return None
+    if verbose:
+        print(
+            f"Parsed {Path(path).name}: {stats.get('bytes', 0) / 1.0e6:.1f} MB, "
+            f"{stats.get('records', 0):,} records in {time.perf_counter() - started:.2f}s"
+        )
 
     robot_type = values.get(ROBOT_TYPE_KEY) or values.get(METADATA_ROBOT_TYPE_KEY)
     mode = values.get(MODE_KEY)
@@ -326,7 +383,8 @@ def compute_bounds(
 
 
 def build_baselines(logs, min_runs=DEFAULT_MIN_RUNS, margin_fraction=DEFAULT_MARGIN_FRACTION,
-                    percentile_min_runs=DEFAULT_PERCENTILE_MIN_RUNS, robot_type_filter=None):
+                    percentile_min_runs=DEFAULT_PERCENTILE_MIN_RUNS, robot_type_filter=None,
+                    verbose=False):
     """Collects metrics across capture runs and computes baselines.
 
     Returns (baselines, source_summary) where baselines maps
@@ -334,7 +392,7 @@ def build_baselines(logs, min_runs=DEFAULT_MIN_RUNS, margin_fraction=DEFAULT_MAR
     """
     runs_by_type = {}
     for log in logs:
-        run = extract_capture_run(log)
+        run = extract_capture_run(log, verbose=verbose)
         if run is None:
             continue
         if robot_type_filter and run["robot_type"] != robot_type_filter:
@@ -420,7 +478,9 @@ def render_java(baselines, source_summary, robot_type_filter=None):
         lines.append(
             f"  private static final Map<String, Map<String, MetricBaseline>> {robot_type} ="
         )
-        lines.append("      Map.of(")
+        # Map.of() has no varargs overload (max 10 pairs), and the check profile has more steps
+        # than that, so both tables are emitted with Map.ofEntries().
+        lines.append("      Map.ofEntries(")
         step_entries = []
         for step in sorted(step_table):
             metric_table = step_table[step]
@@ -428,13 +488,18 @@ def render_java(baselines, source_summary, robot_type_filter=None):
             for metric in sorted(metric_table):
                 bounds = metric_table[metric]
                 metric_entries.append(
-                    f'              "{metric}", new MetricBaseline({format_double(bounds["min"])}, '
-                    f'{format_double(bounds["max"])})'
+                    f'                  Map.entry(\n'
+                    f'                      "{metric}",\n'
+                    f"                      new MetricBaseline("
+                    f"{format_double(bounds['min'])}, {format_double(bounds['max'])}))"
                 )
             metric_block = ",\n".join(metric_entries)
-            step_entries.append(f'          "{step}",\n          Map.of(\n{metric_block}));')
-        lines.append(",\n".join(step_entries))
-        lines.append("  );")
+            step_entries.append(
+                f'          Map.entry(\n'
+                f'              "{step}",\n'
+                f"              Map.ofEntries(\n{metric_block}))"
+            )
+        lines.append(",\n".join(step_entries) + ");")
         lines.append("")
 
     lines += [
@@ -536,8 +601,14 @@ def main(argv=None):
         default=DEFAULT_PERCENTILE_MIN_RUNS,
         help="use percentile bounds instead of min/max when at least this many runs exist",
     )
+    parser.add_argument(
+        "--verbose",
+        action="store_true",
+        help="print per-log parse time, file size, and record count",
+    )
     args = parser.parse_args(argv)
 
+    started = time.perf_counter()
     logs = collect_log_paths(args)
     if not logs:
         print(
@@ -550,6 +621,7 @@ def main(argv=None):
         margin_fraction=args.margin_fraction,
         percentile_min_runs=args.percentile_min_runs,
         robot_type_filter=args.robot_type,
+        verbose=args.verbose,
     )
 
     java_source = render_java(baselines, source_summary, robot_type_filter=args.robot_type)
@@ -571,7 +643,8 @@ def main(argv=None):
     )
     print(
         f"Generated {output_path} with {metric_count} baseline(s) "
-        f"across {len(baselines)} robot type(s). Report: {report_path}"
+        f"across {len(baselines)} robot type(s). Report: {report_path} "
+        f"({time.perf_counter() - started:.2f}s)"
     )
     return 0
 

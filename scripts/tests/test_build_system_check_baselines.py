@@ -1,6 +1,8 @@
 """Tests for build_system_check_baselines.py — WPILOG parsing and baseline statistics."""
 
+import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -78,6 +80,66 @@ def capture_log(path, robot_type="COMPBOT", mode="CAPTURE", completed=True, metr
     write_wpilog(path, entries)
 
 
+def advantagekit_capture_log(
+    path, robot_type="COMPBOT", mode="CAPTURE", completed=True, metrics=None
+):
+    """Writes a capture log using the entry names AdvantageKit actually produces.
+
+    AdvantageKit's LogTable root prefix is "/", so outputs are written under
+    "/RealOutputs/" and metadata under "/RealMetadata/".
+    """
+    entries = [
+        ("/RealMetadata/RobotType", "string", robot_type),
+        ("/RealOutputs/SystemCheck/RobotType", "string", robot_type),
+        ("/RealOutputs/SystemCheck/Mode", "string", mode),
+        ("/RealOutputs/SystemCheck/Overall/Completed", "boolean", False),
+        ("/RealOutputs/Robot/LoopTiming/Overrun", "boolean", False),
+    ]
+    for (step, metric), value in (metrics or {}).items():
+        entries.append(
+            (
+                f"/RealOutputs/SystemCheck/Steps/{step}/Metrics/{metric}/Value",
+                "double",
+                value,
+            )
+        )
+    entries.append(("/RealOutputs/SystemCheck/Overall/Completed", "boolean", completed))
+    write_wpilog(path, entries)
+
+
+def compile_java(java_source, work_dir):
+    """Compiles generated SystemCheckBaselines.java against minimal stubs.
+
+    Returns (returncode, stderr). Raises unittest.SkipTest when no JDK is available.
+    """
+    javac = shutil.which("javac")
+    if javac is None:
+        raise unittest.SkipTest("javac not available")
+    source_root = Path(work_dir) / "src"
+    package_dir = source_root / "frc" / "robot" / "SystemCheck"
+    package_dir.mkdir(parents=True, exist_ok=True)
+    (package_dir / "SystemCheckBaselines.java").write_text(java_source, encoding="utf-8")
+    (package_dir / "MetricBaseline.java").write_text(
+        "package frc.robot.SystemCheck;\n"
+        "public record MetricBaseline(double min, double max) {}\n",
+        encoding="utf-8",
+    )
+    (source_root / "frc" / "robot" / "Constants.java").write_text(
+        "package frc.robot;\n"
+        "public class Constants {\n"
+        "  public enum RobotType { SIM, WOODBOT, COMPBOT, PRACTICEBOT, REPLAY }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    sources = sorted(str(path) for path in source_root.rglob("*.java"))
+    result = subprocess.run(
+        [javac, "-d", str(Path(work_dir) / "classes"), *sources],
+        capture_output=True,
+        text=True,
+    )
+    return result.returncode, result.stderr
+
+
 class TestWPILogReader(unittest.TestCase):
     def test_parses_real_wpilog_fixture(self):
         values = baselines.read_wpilog(REAL_FIXTURE)
@@ -136,6 +198,46 @@ class TestWPILogReader(unittest.TestCase):
                 metrics={("Step", "Metric"): 1.0},
             )
             self.assertIsNone(baselines.extract_capture_run(incomplete_log))
+
+    def test_parses_advantagekit_prefixed_log(self):
+        """Real AdvantageKit logs prefix every entry with /RealOutputs/ or /RealMetadata/."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "akit_log.wpilog"
+            advantagekit_capture_log(
+                path,
+                metrics={
+                    ("HoodUp", "PositionDegrees"): 40.25,
+                    ("FlywheelSpinup", "VelocityMotor0Rpm"): 2125.25,
+                },
+            )
+            values = baselines.read_wpilog(path)
+            self.assertEqual(values["SystemCheck/Mode"], "CAPTURE")
+            self.assertEqual(values["RealMetadata/RobotType"], "COMPBOT")
+            self.assertIs(values["SystemCheck/Overall/Completed"], True)
+            self.assertAlmostEqual(
+                values["SystemCheck/Steps/HoodUp/Metrics/PositionDegrees/Value"], 40.25
+            )
+
+            run = baselines.extract_capture_run(path)
+            self.assertIsNotNone(run)
+            self.assertEqual(run["robot_type"], "COMPBOT")
+            self.assertAlmostEqual(
+                run["metrics"]["FlywheelSpinup"]["VelocityMotor0Rpm"], 2125.25
+            )
+
+    def test_ignores_replay_tables(self):
+        """Replay logs (ReplayOutputs) must not be mistaken for robot capture runs."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "replay.wpilog"
+            entries = [
+                ("/ReplayMetadata/RobotType", "string", "COMPBOT"),
+                ("/ReplayOutputs/SystemCheck/RobotType", "string", "COMPBOT"),
+                ("/ReplayOutputs/SystemCheck/Mode", "string", "CAPTURE"),
+                ("/ReplayOutputs/SystemCheck/Overall/Completed", "boolean", True),
+                ("/ReplayOutputs/SystemCheck/Steps/HoodUp/Metrics/PositionDegrees/Value", "double", 40.25),
+            ]
+            write_wpilog(path, entries)
+            self.assertIsNone(baselines.extract_capture_run(path))
 
 
 class TestBaselineStatistics(unittest.TestCase):
@@ -263,9 +365,86 @@ class TestBaselineStatistics(unittest.TestCase):
         )
         self.assertIn("package frc.robot.SystemCheck;", java)
         self.assertIn('"StepA"', java)
-        self.assertIn('"VelocityRpm", new MetricBaseline(900.0000, 1100.0000)', java)
+        self.assertIn("Map.ofEntries(", java)
+        self.assertIn('"VelocityRpm"', java)
+        self.assertIn("new MetricBaseline(900.0000, 1100.0000)", java)
         self.assertIn("log_a.wpilog", java)
         self.assertIn("public static MetricBaseline get(", java)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            returncode, stderr = compile_java(java, tmp)
+            self.assertEqual(returncode, 0, f"generated Java failed to compile:\n{stderr}")
+
+    def test_generated_java_compiles_for_full_check_profile(self):
+        """The real check profile has 15 steps, more than Map.of()'s 10-pair limit."""
+        steps = [
+            "IntakePivotDeploy",
+            "IntakePivotStow",
+            "IntakeRollerForward",
+            "IntakeRollerReverse",
+            "IndexerForward",
+            "IndexerReverse",
+            "HoodUp",
+            "HoodDown",
+            "FlywheelSpinup",
+            "FlywheelSpindown",
+            "FlywheelKickerForward",
+            "FlywheelKickerReverse",
+            "HopperRollerForward",
+            "HopperRollerReverse",
+            "HopperSensor",
+        ]
+        bounds = {
+            "min": 900.0,
+            "max": 1100.0,
+            "runs_used": 5,
+            "runs_removed": 0,
+            "observed_min": 950.0,
+            "observed_max": 1050.0,
+            "margin": 50.0,
+        }
+        robot_tables = {
+            robot_type: {
+                step: {
+                    "PositionDegrees": bounds,
+                    "StatorCurrentAmps": bounds,
+                }
+                for step in steps
+            }
+            for robot_type in baselines.ROBOT_TYPES
+        }
+        java = baselines.render_java(
+            robot_tables, {robot_type: ["log.wpilog"] for robot_type in baselines.ROBOT_TYPES}
+        )
+
+        self.assertNotIn("));,", java)
+        for robot_type in baselines.ROBOT_TYPES:
+            self.assertIn(f"{robot_type} =\n      Map.ofEntries(", java)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            returncode, stderr = compile_java(java, tmp)
+            self.assertEqual(returncode, 0, f"generated Java failed to compile:\n{stderr}")
+
+    def test_generated_java_from_advantagekit_logs_compiles(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            logs = []
+            for index in range(5):
+                path = Path(tmp) / f"akit_{index}.wpilog"
+                advantagekit_capture_log(
+                    path,
+                    metrics={
+                        ("HoodUp", "PositionDegrees"): 40.0 + index,
+                        ("FlywheelSpinup", "VelocityMotor0Rpm"): 2000.0 + 10.0 * index,
+                    },
+                )
+                logs.append(path)
+
+            result, sources = baselines.build_baselines(logs, min_runs=5)
+            self.assertIn("COMPBOT", result)
+            java = baselines.render_java(result, sources)
+
+            returncode, stderr = compile_java(java, tmp)
+            self.assertEqual(returncode, 0, f"generated Java failed to compile:\n{stderr}")
 
     def test_empty_logs_generate_empty_baselines(self):
         result, sources = baselines.build_baselines([])
