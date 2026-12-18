@@ -649,15 +649,6 @@ public class RobotContainer {
     driverCont.leftStick().and(isIndependentMode).onTrue(captureRunCommand);
   }
 
-  /**
-   * Runs the system check in CHECK mode against generated baselines.
-   *
-   * @return command that runs the system check
-   */
-  Command runSystemsTest() {
-    return systemCheck.runAllCommand(SystemCheckMode.CHECK);
-  }
-
   /** Stops all subsystems safely when the robot is disabled. */
   public void onDisable() {
     if (checkRunCommand != null) {

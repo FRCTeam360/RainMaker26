@@ -5,6 +5,7 @@
 package frc.robot.SystemCheck;
 
 import edu.wpi.first.wpilibj2.command.Command;
+import edu.wpi.first.wpilibj2.command.Subsystem;
 import frc.robot.Constants;
 import frc.robot.subsystems.HopperRoller.HopperRoller;
 import frc.robot.subsystems.HopperSensor.HopperSensor;
@@ -130,6 +131,7 @@ public final class SystemCheckFactory {
         step(
             "IntakePivotDeploy",
             () -> intakePivot.setPositionCommand(() -> INTAKE_PIVOT_DEPLOYED_DEGREES),
+            intakePivot,
             PIVOT_SETTLE_SECONDS,
             PIVOT_SAMPLE_SECONDS,
             List.of(
@@ -148,6 +150,7 @@ public final class SystemCheckFactory {
         step(
             "IntakePivotStow",
             () -> intakePivot.setPositionCommand(() -> INTAKE_PIVOT_STOWED_DEGREES),
+            intakePivot,
             PIVOT_SETTLE_SECONDS,
             PIVOT_SAMPLE_SECONDS,
             List.of(
@@ -166,6 +169,7 @@ public final class SystemCheckFactory {
         step(
             "IntakeRollerForward",
             () -> intakeRoller.setVelocityCommand(INTAKE_ROLLER_TEST_VELOCITY_RPM),
+            intakeRoller,
             ROLLER_VELOCITY_SETTLE_SECONDS,
             ROLLER_SAMPLE_SECONDS,
             intakeRollerMetrics(intakeRoller),
@@ -174,6 +178,7 @@ public final class SystemCheckFactory {
         step(
             "IntakeRollerReverse",
             () -> intakeRoller.setDutyCycleCommand(INTAKE_ROLLER_REVERSE_DUTY_CYCLE),
+            intakeRoller,
             DUTY_SETTLE_SECONDS,
             DUTY_SAMPLE_SECONDS,
             intakeRollerMetrics(intakeRoller),
@@ -182,6 +187,7 @@ public final class SystemCheckFactory {
         step(
             "IndexerForward",
             () -> indexer.setDutyCycleCommand(TEST_FORWARD_DUTY_CYCLE),
+            indexer,
             DUTY_SETTLE_SECONDS,
             DUTY_SAMPLE_SECONDS,
             singleMotorMetrics(indexer::getVelocityRpm, indexer::getStatorCurrentAmps),
@@ -190,6 +196,7 @@ public final class SystemCheckFactory {
         step(
             "IndexerReverse",
             () -> indexer.setDutyCycleCommand(TEST_REVERSE_DUTY_CYCLE),
+            indexer,
             DUTY_SETTLE_SECONDS,
             DUTY_SAMPLE_SECONDS,
             singleMotorMetrics(indexer::getVelocityRpm, indexer::getStatorCurrentAmps),
@@ -198,6 +205,7 @@ public final class SystemCheckFactory {
         step(
             "HoodUp",
             () -> hood.setPositionCommand(HOOD_TEST_UP_DEGREES),
+            hood,
             HOOD_SETTLE_SECONDS,
             HOOD_SAMPLE_SECONDS,
             List.of(
@@ -209,6 +217,7 @@ public final class SystemCheckFactory {
         step(
             "HoodDown",
             () -> hood.setPositionCommand(HOOD_TEST_DOWN_DEGREES),
+            hood,
             HOOD_SETTLE_SECONDS,
             HOOD_SAMPLE_SECONDS,
             List.of(
@@ -220,6 +229,7 @@ public final class SystemCheckFactory {
         step(
             "FlywheelSpinup",
             () -> flywheel.setDutyCycleCommand(TEST_FORWARD_DUTY_CYCLE),
+            flywheel,
             FLYWHEEL_SETTLE_SECONDS,
             FLYWHEEL_SAMPLE_SECONDS,
             List.of(
@@ -248,6 +258,7 @@ public final class SystemCheckFactory {
         step(
             "FlywheelSpindown",
             () -> flywheel.setDutyCycleCommand(TEST_STOP_DUTY_CYCLE),
+            flywheel,
             FLYWHEEL_SPINDOWN_SETTLE_SECONDS,
             FLYWHEEL_SPINDOWN_SAMPLE_SECONDS,
             List.of(
@@ -266,6 +277,7 @@ public final class SystemCheckFactory {
         step(
             "FlywheelKickerForward",
             () -> flywheelKicker.setDutyCycleCommand(TEST_FORWARD_DUTY_CYCLE),
+            flywheelKicker,
             KICKER_SETTLE_SECONDS,
             KICKER_SAMPLE_SECONDS,
             singleMotorMetrics(
@@ -275,6 +287,7 @@ public final class SystemCheckFactory {
         step(
             "FlywheelKickerReverse",
             () -> flywheelKicker.setDutyCycleCommand(TEST_REVERSE_DUTY_CYCLE),
+            flywheelKicker,
             KICKER_SETTLE_SECONDS,
             KICKER_SAMPLE_SECONDS,
             singleMotorMetrics(
@@ -284,6 +297,7 @@ public final class SystemCheckFactory {
         step(
             "HopperRollerForward",
             () -> hopperRoller.setDutyCycleCommand(TEST_FORWARD_DUTY_CYCLE),
+            hopperRoller,
             HOPPER_ROLLER_SETTLE_SECONDS,
             HOPPER_ROLLER_SAMPLE_SECONDS,
             singleMotorMetrics(hopperRoller::getVelocityRpm, hopperRoller::getStatorCurrentAmps),
@@ -292,6 +306,7 @@ public final class SystemCheckFactory {
         step(
             "HopperRollerReverse",
             () -> hopperRoller.setDutyCycleCommand(TEST_REVERSE_DUTY_CYCLE),
+            hopperRoller,
             HOPPER_ROLLER_SETTLE_SECONDS,
             HOPPER_ROLLER_SAMPLE_SECONDS,
             singleMotorMetrics(hopperRoller::getVelocityRpm, hopperRoller::getStatorCurrentAmps),
@@ -300,6 +315,7 @@ public final class SystemCheckFactory {
         step(
             "HopperSensor",
             () -> null,
+            null,
             SENSOR_SETTLE_SECONDS,
             SENSOR_SAMPLE_SECONDS,
             List.of(
@@ -342,15 +358,29 @@ public final class SystemCheckFactory {
     return new MetricCheck(name, unit, aggregation, measurement);
   }
 
+  /**
+   * Builds one step.
+   *
+   * @param subsystem subsystem the actuation drives, or {@code null} when the step does not actuate
+   *     hardware (the step's requirement is carried by the whole check command)
+   */
   private static SystemCheckStep step(
       String name,
       Supplier<Command> actuation,
+      Subsystem subsystem,
       double settleSeconds,
       double sampleSeconds,
       List<MetricCheck> metrics,
       BooleanSupplier connected,
       boolean hardwarePresent) {
     return new SystemCheckStep(
-        name, actuation, settleSeconds, sampleSeconds, metrics, connected, hardwarePresent);
+        name,
+        actuation,
+        settleSeconds,
+        sampleSeconds,
+        metrics,
+        connected,
+        hardwarePresent,
+        subsystem);
   }
 }

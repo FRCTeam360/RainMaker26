@@ -9,6 +9,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import edu.wpi.first.wpilibj2.command.Command;
+import edu.wpi.first.wpilibj2.command.Command.InterruptionBehavior;
+import edu.wpi.first.wpilibj2.command.Subsystem;
+import edu.wpi.first.wpilibj2.command.SubsystemBase;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -45,7 +49,22 @@ class SystemCheckTest {
         STEP_SAMPLE_SECONDS,
         List.of(check),
         () -> connected,
-        hardwarePresent);
+        hardwarePresent,
+        null);
+  }
+
+  private static SystemCheckStep stepWithActuation(
+      Command actuation, Subsystem subsystem, boolean hardwarePresent) {
+    MetricCheck check = new MetricCheck("Value", "unit", Aggregation.MEAN, () -> MEASURED_PASS);
+    return new SystemCheckStep(
+        "TestStep",
+        () -> actuation,
+        STEP_SETTLE_SECONDS,
+        STEP_SAMPLE_SECONDS,
+        List.of(check),
+        () -> true,
+        hardwarePresent,
+        subsystem);
   }
 
   /**
@@ -255,13 +274,70 @@ class SystemCheckTest {
   }
 
   @Test
+  void runAllCommandRequiresStepSubsystemsAndDropsIncomingInterrupts() {
+    Subsystem subsystem = new SubsystemBase() {};
+    SystemCheck check =
+        new SystemCheck(
+            List.of(stepWithActuation(null, subsystem, true)),
+            () -> {},
+            (s, m) -> BASELINE,
+            () -> 0.0);
+
+    Command command = check.runAllCommand(SystemCheckMode.CHECK);
+
+    assertTrue(command.getRequirements().contains(subsystem));
+    assertEquals(InterruptionBehavior.kCancelIncoming, command.getInterruptionBehavior());
+  }
+
+  @Test
+  void stepDrivesActuationCommandLifecycle() {
+    List<String> events = new ArrayList<>();
+    Command actuation =
+        new Command() {
+          @Override
+          public void initialize() {
+            events.add("init");
+          }
+
+          @Override
+          public void execute() {
+            events.add("exec");
+          }
+
+          @Override
+          public void end(boolean interrupted) {
+            events.add(interrupted ? "interrupted" : "finished");
+          }
+
+          @Override
+          public boolean isFinished() {
+            return false;
+          }
+        };
+    FakeClock clock = new FakeClock();
+    SystemCheck check =
+        createCheck(stepWithActuation(actuation, null, true), clock, (s, m) -> BASELINE);
+
+    List<StepOutcome> outcomes = runSingleStep(check, clock, SystemCheckMode.CHECK);
+
+    assertEquals("init", events.get(0));
+    assertTrue(events.contains("exec"));
+    assertEquals("interrupted", events.get(events.size() - 1));
+    assertEquals(SystemCheckResult.PASS, outcomes.get(0).result());
+  }
+
+  @Test
   void stepRejectsInvalidTiming() {
     MetricCheck check = new MetricCheck("Value", "unit", Aggregation.MEAN, () -> 0.0);
     assertThrows(
         IllegalArgumentException.class,
-        () -> new SystemCheckStep("Bad", () -> null, -1.0, 1.0, List.of(check), () -> true, true));
+        () ->
+            new SystemCheckStep(
+                "Bad", () -> null, -1.0, 1.0, List.of(check), () -> true, true, null));
     assertThrows(
         IllegalArgumentException.class,
-        () -> new SystemCheckStep("Bad", () -> null, 0.0, 0.0, List.of(check), () -> true, true));
+        () ->
+            new SystemCheckStep(
+                "Bad", () -> null, 0.0, 0.0, List.of(check), () -> true, true, null));
   }
 }

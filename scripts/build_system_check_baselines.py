@@ -17,6 +17,13 @@ Workflow:
     2. Run this script and review the report (docs/system-check-baselines.md).
     3. Commit the regenerated SystemCheckBaselines.java and report.
 
+Robot type coverage:
+    Bounds are only generated for robot types that appear in the input logs. A robot type with no
+    capture runs in the current invocation keeps the declaration it already had in the output file
+    verbatim, so a single-robot run (e.g. `--robot-type COMPBOT` or a folder holding only CompBot
+    logs) never wipes committed baselines for the other robots. Delete the output file to reset all
+    tables to empty.
+
 AdvantageKit logs store outputs under a "/RealOutputs/" table and metadata under "/RealMetadata/";
 the output-table prefix (and any leading slash) is stripped while parsing, so logs pulled from the
 robot and unprefixed test fixtures both work.
@@ -439,8 +446,39 @@ def format_double(value):
     return f"{value:.4f}"
 
 
-def render_java(baselines, source_summary, robot_type_filter=None):
-    """Renders the generated SystemCheckBaselines.java source."""
+def extract_existing_robot_tables(existing_java):
+    """Extracts robot baseline declarations from an existing generated output file.
+
+    Returns a dict of robot_type -> declaration text (the whole
+    `private static final Map<String, Map<String, MetricBaseline>> TYPE = ...;` statement) for each
+    robot type declared in the file. Used to keep committed baselines for robot types that have no
+    capture runs in the current invocation.
+    """
+    tables = {}
+    if not existing_java:
+        return tables
+    for robot_type in ROBOT_TYPES:
+        prefix = f"  private static final Map<String, Map<String, MetricBaseline>> {robot_type} ="
+        start = existing_java.find(prefix)
+        if start == -1:
+            continue
+        # Declarations are emitted as a single statement followed by a blank line, and the entries
+        # themselves never contain a blank line.
+        end = existing_java.find("\n\n", start)
+        text = existing_java[start:] if end == -1 else existing_java[start:end]
+        text = text.rstrip()
+        if text.endswith(";"):
+            tables[robot_type] = text
+    return tables
+
+
+def render_java(baselines, source_summary, robot_type_filter=None, preserved_tables=None):
+    """Renders the generated SystemCheckBaselines.java source.
+
+    preserved_tables maps robot type -> declaration text to keep verbatim for robot types with no
+    generated baselines in this run (see extract_existing_robot_tables).
+    """
+    preserved_tables = preserved_tables or {}
     generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     lines = [
         "// Copyright (c) FIRST and other WPILib contributors.",
@@ -472,7 +510,15 @@ def render_java(baselines, source_summary, robot_type_filter=None):
     for robot_type in ROBOT_TYPES:
         step_table = baselines.get(robot_type, {})
         if not step_table:
-            lines.append(f"  private static final Map<String, Map<String, MetricBaseline>> {robot_type} = Map.of();")
+            preserved = preserved_tables.get(robot_type)
+            if preserved:
+                lines.append(
+                    f"// {robot_type}: preserved from the previous output file "
+                    "(no capture runs for this robot type in this run)"
+                )
+                lines.append(preserved)
+            else:
+                lines.append(f"  private static final Map<String, Map<String, MetricBaseline>> {robot_type} = Map.of();")
             lines.append("")
             continue
         lines.append(
@@ -585,7 +631,12 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("logs", nargs="*", help="explicit .wpilog files (default: all in --logs-dir)")
     parser.add_argument("--logs-dir", default=str(DEFAULT_LOGS_DIR), help="directory to search for .wpilog files")
-    parser.add_argument("--robot-type", choices=ROBOT_TYPES, help="only generate baselines for this robot type")
+    parser.add_argument(
+        "--robot-type",
+        choices=ROBOT_TYPES,
+        help="only generate baselines for this robot type (existing baselines for other robot "
+        "types are preserved verbatim)",
+    )
     parser.add_argument("--output", default=str(DEFAULT_OUTPUT), help="generated Java output path")
     parser.add_argument("--report", default=str(DEFAULT_REPORT), help="markdown report output path")
     parser.add_argument("--min-runs", type=int, default=DEFAULT_MIN_RUNS, help="minimum capture runs per metric")
@@ -624,10 +675,31 @@ def main(argv=None):
         verbose=args.verbose,
     )
 
-    java_source = render_java(baselines, source_summary, robot_type_filter=args.robot_type)
     output_path = Path(args.output)
+    preserved_tables = {}
+    if output_path.exists():
+        preserved_tables = extract_existing_robot_tables(output_path.read_text(encoding="utf-8"))
+
+    java_source = render_java(
+        baselines,
+        source_summary,
+        robot_type_filter=args.robot_type,
+        preserved_tables=preserved_tables,
+    )
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(java_source, encoding="utf-8")
+
+    preserved_types = [
+        robot_type
+        for robot_type in ROBOT_TYPES
+        if robot_type in preserved_tables and not baselines.get(robot_type)
+    ]
+    if preserved_types:
+        print(
+            "Keeping existing baselines for robot type(s) without capture runs in this run: "
+            + ", ".join(preserved_types),
+            file=sys.stderr,
+        )
 
     report_text = render_report(
         baselines, source_summary, args.min_runs, args.margin_fraction, args.percentile_min_runs

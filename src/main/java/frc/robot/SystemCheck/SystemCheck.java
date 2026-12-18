@@ -9,12 +9,16 @@ import edu.wpi.first.wpilibj.Alert.AlertType;
 import edu.wpi.first.wpilibj.Timer;
 import edu.wpi.first.wpilibj.smartdashboard.SmartDashboard;
 import edu.wpi.first.wpilibj2.command.Command;
-import edu.wpi.first.wpilibj2.command.CommandScheduler;
+import edu.wpi.first.wpilibj2.command.Command.InterruptionBehavior;
 import edu.wpi.first.wpilibj2.command.Commands;
 import edu.wpi.first.wpilibj2.command.SequentialCommandGroup;
+import edu.wpi.first.wpilibj2.command.Subsystem;
 import frc.robot.Constants;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.DoubleSupplier;
 import org.littletonrobotics.junction.Logger;
 
@@ -45,6 +49,7 @@ public class SystemCheck {
   private static final String NO_BASELINE_REASON = "NoBaseline";
 
   private final List<SystemCheckStep> steps;
+  private final Set<Subsystem> requiredSubsystems;
   private final Alert[] stepAlerts;
   private final Runnable stopAll;
   private final BaselineResolver baselines;
@@ -84,6 +89,7 @@ public class SystemCheck {
     this.stopAll = stopAll;
     this.baselines = baselines;
     this.clockSeconds = clockSeconds;
+    this.requiredSubsystems = collectSubsystems(this.steps);
     this.stepAlerts = new Alert[this.steps.size()];
     for (int i = 0; i < this.steps.size(); i++) {
       stepAlerts[i] =
@@ -97,6 +103,12 @@ public class SystemCheck {
    * <p>The command always stops all actuators on completion and on interruption. Every step is
    * bounded in time, so the command cannot run forever.
    *
+   * <p>The returned command requires every subsystem actuated by the steps, so manual test-mode
+   * bindings and a second system check run cannot be scheduled while a run is in flight. It is also
+   * {@link InterruptionBehavior#kCancelIncoming}, so those conflicting commands are dropped instead
+   * of interrupting the run mid-measurement; explicit cancellation (e.g. on disable) still stops
+   * it.
+   *
    * @param mode capture (log only) or check (evaluate baselines)
    * @return command that runs the full system check
    */
@@ -109,13 +121,26 @@ public class SystemCheck {
     }
     sequence.add(Commands.runOnce(this::finishRun));
     Command group = new SequentialCommandGroup(sequence.toArray(new Command[0]));
-    return group.finallyDo(
-        interrupted -> {
-          stopAll.run();
-          if (interrupted) {
-            Logger.recordOutput(LOG_ROOT + "/Overall/Completed", false);
-          }
-        });
+    group.addRequirements(requiredSubsystems);
+    Command runner =
+        group.finallyDo(
+            interrupted -> {
+              stopAll.run();
+              if (interrupted) {
+                Logger.recordOutput(LOG_ROOT + "/Overall/Completed", false);
+              }
+            });
+    return runner.withInterruptBehavior(InterruptionBehavior.kCancelIncoming);
+  }
+
+  private static Set<Subsystem> collectSubsystems(List<SystemCheckStep> steps) {
+    Set<Subsystem> subsystems = new LinkedHashSet<>();
+    for (SystemCheckStep step : steps) {
+      if (step.subsystem() != null) {
+        subsystems.add(step.subsystem());
+      }
+    }
+    return Collections.unmodifiableSet(subsystems);
   }
 
   /** Returns the outcomes of the most recent run's completed steps. */
@@ -235,7 +260,10 @@ public class SystemCheck {
       Command command = step.actuation().get();
       if (command != null) {
         activeCommand = command;
-        CommandScheduler.getInstance().schedule(command);
+        // Driven directly instead of through the CommandScheduler: the enclosing check command
+        // already holds this step's subsystem requirement, so scheduling the actuation command
+        // through the scheduler would conflict with it and never start.
+        activeCommand.initialize();
       }
     }
 
@@ -244,6 +272,13 @@ public class SystemCheck {
       elapsedSeconds = clockSeconds.getAsDouble() - startTimeSeconds;
       if (!connected) {
         return;
+      }
+      if (activeCommand != null) {
+        activeCommand.execute();
+        if (activeCommand.isFinished()) {
+          activeCommand.end(false);
+          activeCommand = null;
+        }
       }
       double sampleStart = step.settleSeconds();
       double sampleEnd = step.settleSeconds() + step.sampleSeconds();
@@ -267,9 +302,7 @@ public class SystemCheck {
     @Override
     public void end(boolean interrupted) {
       if (activeCommand != null) {
-        if (activeCommand.isScheduled()) {
-          activeCommand.cancel();
-        }
+        activeCommand.end(true);
         activeCommand = null;
       }
       StepOutcome outcome = evaluate(interrupted);

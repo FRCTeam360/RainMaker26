@@ -1,5 +1,7 @@
 """Tests for build_system_check_baselines.py — WPILOG parsing and baseline statistics."""
 
+import contextlib
+import io
 import shutil
 import struct
 import subprocess
@@ -348,6 +350,116 @@ class TestBaselineStatistics(unittest.TestCase):
         self.assertEqual(baselines.absolute_margin_floor("PositionDegrees"), 1.0)
         self.assertEqual(baselines.absolute_margin_floor("DistanceMeters"), 0.02)
         self.assertEqual(baselines.absolute_margin_floor("UnknownMetric"), 0.1)
+
+    def test_extracts_existing_robot_tables(self):
+        bounds = {
+            "min": 900.0,
+            "max": 1100.0,
+            "runs_used": 5,
+            "runs_removed": 0,
+            "observed_min": 950.0,
+            "observed_max": 1050.0,
+            "margin": 50.0,
+        }
+        java = baselines.render_java(
+            {"COMPBOT": {"StepA": {"VelocityRpm": bounds}}},
+            {"COMPBOT": ["log_a.wpilog"]},
+        )
+
+        tables = baselines.extract_existing_robot_tables(java)
+
+        self.assertEqual(set(tables.keys()), set(baselines.ROBOT_TYPES))
+        self.assertTrue(tables["COMPBOT"].endswith(");"))
+        self.assertIn('"StepA"', tables["COMPBOT"])
+        self.assertTrue(tables["PRACTICEBOT"].endswith("Map.of();"))
+        self.assertEqual(baselines.extract_existing_robot_tables(""), {})
+
+    def test_render_preserves_tables_for_robot_types_without_runs(self):
+        bounds = {
+            "min": 900.0,
+            "max": 1100.0,
+            "runs_used": 5,
+            "runs_removed": 0,
+            "observed_min": 950.0,
+            "observed_max": 1050.0,
+            "margin": 50.0,
+        }
+        previous = baselines.render_java(
+            {
+                "COMPBOT": {"StepA": {"VelocityRpm": bounds}},
+                "PRACTICEBOT": {"StepA": {"VelocityRpm": bounds}},
+            },
+            {"COMPBOT": ["old_comp.wpilog"], "PRACTICEBOT": ["old_practice.wpilog"]},
+        )
+        preserved = baselines.extract_existing_robot_tables(previous)
+
+        java = baselines.render_java(
+            {"COMPBOT": {"StepA": {"VelocityRpm": bounds}}},
+            {"COMPBOT": ["log_a.wpilog"]},
+            robot_type_filter="COMPBOT",
+            preserved_tables=preserved,
+        )
+
+        self.assertIn(preserved["PRACTICEBOT"], java)
+        self.assertIn("PRACTICEBOT: preserved from the previous output file", java)
+        # A robot type with no runs and no previous declaration stays empty.
+        self.assertIn("WOODBOT = Map.of();", java)
+        self.assertIn("COMPBOT =\n      Map.ofEntries(", java)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            returncode, stderr = compile_java(java, tmp)
+            self.assertEqual(returncode, 0, f"generated Java failed to compile:\n{stderr}")
+
+    def test_main_preserves_existing_baselines_for_other_robot_types(self):
+        bounds = {
+            "min": 900.0,
+            "max": 1100.0,
+            "runs_used": 5,
+            "runs_removed": 0,
+            "observed_min": 950.0,
+            "observed_max": 1050.0,
+            "margin": 50.0,
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "SystemCheckBaselines.java"
+            report = Path(tmp) / "report.md"
+            output.write_text(
+                baselines.render_java(
+                    {
+                        "COMPBOT": {"StepA": {"VelocityRpm": bounds}},
+                        "WOODBOT": {"StepA": {"VelocityRpm": bounds}},
+                    },
+                    {"COMPBOT": ["old_comp.wpilog"], "WOODBOT": ["old_wood.wpilog"]},
+                ),
+                encoding="utf-8",
+            )
+            wood_declaration = baselines.extract_existing_robot_tables(
+                output.read_text(encoding="utf-8")
+            )["WOODBOT"]
+
+            logs = []
+            for index in range(5):
+                path = Path(tmp) / f"comp_{index}.wpilog"
+                capture_log(
+                    path,
+                    robot_type="COMPBOT",
+                    metrics={("Step", "VelocityRpm"): 1000.0 + index},
+                )
+                logs.append(str(path))
+
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                returncode = baselines.main(
+                    logs + ["--output", str(output), "--report", str(report), "--min-runs", "5"]
+                )
+
+            self.assertEqual(returncode, 0)
+            self.assertIn("WOODBOT", stderr.getvalue())
+            updated = output.read_text(encoding="utf-8")
+            self.assertIn(wood_declaration, updated)
+            regenerated = baselines.extract_existing_robot_tables(updated)
+            self.assertIn('"Step"', regenerated["COMPBOT"])
+            self.assertNotIn("StepA", regenerated["COMPBOT"])
 
     def test_renders_java_with_baseline_entries(self):
         bounds = {

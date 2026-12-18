@@ -5,6 +5,7 @@
 package frc.robot.SystemCheck;
 
 import edu.wpi.first.wpilibj2.command.Command;
+import edu.wpi.first.wpilibj2.command.Subsystem;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
@@ -21,6 +22,9 @@ import java.util.function.Supplier;
  * @param metrics metrics measured during the sampling window
  * @param connected connectivity check gating actuation; fails the step before actuation if false
  * @param hardwarePresent true when the subsystem has physical hardware (false for Noop IOs)
+ * @param subsystem subsystem this step's actuation drives, or {@code null} for steps that do not
+ *     actuate hardware (the step's requirement is declared on the whole check command so the
+ *     scheduler serializes it against every other command using that subsystem)
  */
 public record SystemCheckStep(
     String name,
@@ -29,7 +33,8 @@ public record SystemCheckStep(
     double sampleSeconds,
     List<MetricCheck> metrics,
     BooleanSupplier connected,
-    boolean hardwarePresent) {
+    boolean hardwarePresent,
+    Subsystem subsystem) {
   public SystemCheckStep {
     Objects.requireNonNull(name, "name");
     Objects.requireNonNull(actuation, "actuation");
