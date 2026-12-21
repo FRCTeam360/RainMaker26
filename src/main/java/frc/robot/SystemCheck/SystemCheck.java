@@ -52,6 +52,7 @@ public class SystemCheck {
   private final Set<Subsystem> requiredSubsystems;
   private final Alert[] stepAlerts;
   private final Runnable stopAll;
+  private final Runnable stopBetweenSteps;
   private final Runnable finalStow;
   private final BaselineResolver baselines;
   private final DoubleSupplier clockSeconds;
@@ -64,19 +65,19 @@ public class SystemCheck {
    * Creates a system check.
    *
    * @param steps steps to run, in order
-   * @param stopAll action that stops all actuated subsystems (run after every step and on
+   * @param stopAll action that stops all actuated subsystems (also used between steps and on
    *     interrupt)
    * @param baselines resolver for generated baselines
    */
   public SystemCheck(List<SystemCheckStep> steps, Runnable stopAll, BaselineResolver baselines) {
-    this(steps, stopAll, () -> {}, baselines, Timer::getFPGATimestamp);
+    this(steps, stopAll, stopAll, () -> {}, baselines, Timer::getFPGATimestamp);
   }
 
   /**
    * Creates a system check with a final stow action run after a normal (non-interrupted) finish.
    *
    * @param steps steps to run, in order
-   * @param stopAll action that stops all actuated subsystems (run after every step and on
+   * @param stopAll action that stops all actuated subsystems (also used between steps and on
    *     interrupt)
    * @param finalStow action that parks position-controlled actuators at their resting setpoints;
    *     skipped on interruption so an interrupted run leaves only the stop-all state
@@ -87,7 +88,31 @@ public class SystemCheck {
       Runnable stopAll,
       Runnable finalStow,
       BaselineResolver baselines) {
-    this(steps, stopAll, finalStow, baselines, Timer::getFPGATimestamp);
+    this(steps, stopAll, stopAll, finalStow, baselines, Timer::getFPGATimestamp);
+  }
+
+  /**
+   * Creates a system check that uses a lighter stop action between steps.
+   *
+   * <p>Position-controlled axes can be left holding their last commanded setpoint between steps
+   * (their next step re-commands them), while {@code stopAll} still cuts every actuator on
+   * completion and on interruption.
+   *
+   * @param steps steps to run, in order
+   * @param stopAll action that stops all actuated subsystems (run on completion and on interrupt)
+   * @param stopBetweenSteps action that stops actuated subsystems after each step; may leave
+   *     closed-loop position holds engaged
+   * @param finalStow action that parks position-controlled actuators at their resting setpoints;
+   *     skipped on interruption so an interrupted run leaves only the stop-all state
+   * @param baselines resolver for generated baselines
+   */
+  public SystemCheck(
+      List<SystemCheckStep> steps,
+      Runnable stopAll,
+      Runnable stopBetweenSteps,
+      Runnable finalStow,
+      BaselineResolver baselines) {
+    this(steps, stopAll, stopBetweenSteps, finalStow, baselines, Timer::getFPGATimestamp);
   }
 
   /**
@@ -103,7 +128,7 @@ public class SystemCheck {
       Runnable stopAll,
       BaselineResolver baselines,
       DoubleSupplier clockSeconds) {
-    this(steps, stopAll, () -> {}, baselines, clockSeconds);
+    this(steps, stopAll, stopAll, () -> {}, baselines, clockSeconds);
   }
 
   SystemCheck(
@@ -112,8 +137,19 @@ public class SystemCheck {
       Runnable finalStow,
       BaselineResolver baselines,
       DoubleSupplier clockSeconds) {
+    this(steps, stopAll, stopAll, finalStow, baselines, clockSeconds);
+  }
+
+  SystemCheck(
+      List<SystemCheckStep> steps,
+      Runnable stopAll,
+      Runnable stopBetweenSteps,
+      Runnable finalStow,
+      BaselineResolver baselines,
+      DoubleSupplier clockSeconds) {
     this.steps = List.copyOf(steps);
     this.stopAll = stopAll;
+    this.stopBetweenSteps = stopBetweenSteps;
     this.finalStow = finalStow;
     this.baselines = baselines;
     this.clockSeconds = clockSeconds;
@@ -145,7 +181,7 @@ public class SystemCheck {
     sequence.add(Commands.runOnce(() -> beginRun(mode)));
     for (int i = 0; i < steps.size(); i++) {
       sequence.add(new StepCommand(steps.get(i), i, mode));
-      sequence.add(Commands.runOnce(stopAll));
+      sequence.add(Commands.runOnce(stopBetweenSteps));
     }
     sequence.add(Commands.runOnce(this::finishRun));
     Command group = new SequentialCommandGroup(sequence.toArray(new Command[0]));

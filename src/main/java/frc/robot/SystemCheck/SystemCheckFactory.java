@@ -95,15 +95,24 @@ public final class SystemCheckFactory {
             intakePivot,
             hopperRoller,
             hopperSensor);
-    Runnable stopAll =
+    // Between steps, cut power to the continuously driven mechanisms. Position-controlled axes
+    // (pivot, hood) keep holding their last commanded MotionMagic setpoint until their next step
+    // re-commands them; dropping them to zero duty would release closed-loop hold in the gap.
+    Runnable stopBetweenSteps =
         () -> {
           intakeRoller.stop();
           indexer.stop();
           flywheelKicker.stop();
           flywheel.stop();
+          hopperRoller.stop();
+        };
+    // Full stop used on completion and interruption: cuts every actuator including the position
+    // controllers.
+    Runnable stopAll =
+        () -> {
+          stopBetweenSteps.run();
           hood.stop();
           intakePivot.stop();
-          hopperRoller.stop();
         };
     // Restore the resting posture the original systems test ended in: pivot stowed and hood down,
     // held by their position controllers rather than left at zero duty.
@@ -115,6 +124,7 @@ public final class SystemCheckFactory {
     return new SystemCheck(
         steps,
         stopAll,
+        stopBetweenSteps,
         finalStow,
         (stepName, metricName) ->
             SystemCheckBaselines.get(Constants.getRobotType(), stepName, metricName));
@@ -134,7 +144,11 @@ public final class SystemCheckFactory {
       IntakePivot intakePivot,
       HopperRoller hopperRoller,
       HopperSensor hopperSensor) {
-    BooleanSupplier alwaysConnected = () -> true;
+    // Connectivity gating is only available for subsystems whose IO layer exposes a `connected`
+    // flag (CTRE-based: Flywheel, Hood, IntakePivot, HopperSensor). The REV Spark-backed subsystems
+    // (IntakeRoller, Indexer, FlywheelKicker, HopperRoller) do not report connectivity, so their
+    // steps rely on the velocity/current baselines to catch a dead motor.
+    BooleanSupplier connectivityNotReported = () -> true;
     return List.of(
         step(
             "IntakePivotDeploy",
@@ -181,7 +195,7 @@ public final class SystemCheckFactory {
             ROLLER_VELOCITY_SETTLE_SECONDS,
             ROLLER_SAMPLE_SECONDS,
             intakeRollerMetrics(intakeRoller),
-            alwaysConnected,
+            connectivityNotReported,
             intakeRoller.hasHardware()),
         step(
             "IntakeRollerReverse",
@@ -190,7 +204,7 @@ public final class SystemCheckFactory {
             DUTY_SETTLE_SECONDS,
             DUTY_SAMPLE_SECONDS,
             intakeRollerMetrics(intakeRoller),
-            alwaysConnected,
+            connectivityNotReported,
             intakeRoller.hasHardware()),
         step(
             "IndexerForward",
@@ -199,7 +213,7 @@ public final class SystemCheckFactory {
             DUTY_SETTLE_SECONDS,
             DUTY_SAMPLE_SECONDS,
             singleMotorMetrics(indexer::getVelocityRpm, indexer::getStatorCurrentAmps),
-            alwaysConnected,
+            connectivityNotReported,
             indexer.hasHardware()),
         step(
             "IndexerReverse",
@@ -208,7 +222,7 @@ public final class SystemCheckFactory {
             DUTY_SETTLE_SECONDS,
             DUTY_SAMPLE_SECONDS,
             singleMotorMetrics(indexer::getVelocityRpm, indexer::getStatorCurrentAmps),
-            alwaysConnected,
+            connectivityNotReported,
             indexer.hasHardware()),
         step(
             "HoodUp",
@@ -290,7 +304,7 @@ public final class SystemCheckFactory {
             KICKER_SAMPLE_SECONDS,
             singleMotorMetrics(
                 flywheelKicker::getVelocityRpm, flywheelKicker::getStatorCurrentAmps),
-            alwaysConnected,
+            connectivityNotReported,
             flywheelKicker.hasHardware()),
         step(
             "FlywheelKickerReverse",
@@ -300,7 +314,7 @@ public final class SystemCheckFactory {
             KICKER_SAMPLE_SECONDS,
             singleMotorMetrics(
                 flywheelKicker::getVelocityRpm, flywheelKicker::getStatorCurrentAmps),
-            alwaysConnected,
+            connectivityNotReported,
             flywheelKicker.hasHardware()),
         step(
             "HopperRollerForward",
@@ -309,7 +323,7 @@ public final class SystemCheckFactory {
             HOPPER_ROLLER_SETTLE_SECONDS,
             HOPPER_ROLLER_SAMPLE_SECONDS,
             singleMotorMetrics(hopperRoller::getVelocityRpm, hopperRoller::getStatorCurrentAmps),
-            alwaysConnected,
+            connectivityNotReported,
             hopperRoller.hasHardware()),
         step(
             "HopperRollerReverse",
@@ -318,7 +332,7 @@ public final class SystemCheckFactory {
             HOPPER_ROLLER_SETTLE_SECONDS,
             HOPPER_ROLLER_SAMPLE_SECONDS,
             singleMotorMetrics(hopperRoller::getVelocityRpm, hopperRoller::getStatorCurrentAmps),
-            alwaysConnected,
+            connectivityNotReported,
             hopperRoller.hasHardware()),
         step(
             "HopperSensor",

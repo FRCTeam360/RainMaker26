@@ -28,8 +28,9 @@ AdvantageKit logs store outputs under a "/RealOutputs/" table and metadata under
 the output-table prefix (and any leading slash) is stripped while parsing, so logs pulled from the
 robot and unprefixed test fixtures both work.
 
-One well-formed capture run per log file is assumed; if a log contains multiple runs, only the
-last logged value of each metric is used.
+A log may contain multiple system check runs (for example a CAPTURE run followed by a CHECK run).
+`SystemCheck/Mode` marks the start of each run, and the last completed CAPTURE run in the log is
+used; other runs in the same log are ignored.
 """
 
 import argparse
@@ -164,7 +165,7 @@ def is_interesting_entry(name):
     return METRIC_VALUE_PATTERN.match(name) is not None
 
 
-def read_wpilog(path, stats=None):
+def read_wpilog(path, stats=None, run_groups=None):
     """Parse a WPILog file.
 
     Returns a dict of interesting entry name -> last decoded value. Entry names are normalized by
@@ -172,9 +173,12 @@ def read_wpilog(path, stats=None):
     (metadata keeps the "RealMetadata/" table name). Only entries needed for system check capture
     extraction are retained to keep memory bounded on large logs.
 
+    When `run_groups` is a list, it is extended with one value dict per system check run found in
+    the log, in log order (see group_run_events()). If stats is a dict it is populated with "bytes"
+    and "records" counts.
+
     Whether an entry is interesting is decided once when its CONTROL_START record is parsed, so the
-    per-record loop only does a dict lookup (no string/regex work per record). If stats is a dict it
-    is populated with "bytes" and "records" counts.
+    per-record loop only does a dict lookup (no string/regex work per record).
     """
     data = Path(path).read_bytes()
     if len(data) < WPILOG_HEADER_PREFIX_LEN or data[:6] != WPILOG_MAGIC:
@@ -189,6 +193,7 @@ def read_wpilog(path, stats=None):
     # entry id -> (normalized name, type) for interesting entries, None for everything else
     entries = {}
     values = {}
+    events = [] if run_groups is not None else None
     record_count = 0
 
     while pos < size:
@@ -240,24 +245,56 @@ def read_wpilog(path, stats=None):
             value = decode_value(entry_type, data[payload_start:payload_end])
         if value is not None:
             values[name] = value
+            if events is not None:
+                events.append((name, value))
 
     if stats is not None:
         stats["bytes"] = size
         stats["records"] = record_count
+    if run_groups is not None:
+        run_groups.extend(group_run_events(events))
     return values
+
+
+def group_run_events(events):
+    """Groups ordered (name, value) events into one value dict per system check run.
+
+    `SystemCheck/Mode` is written once by SystemCheck.beginRun() at the start of every run, so it
+    marks run boundaries. Log-level metadata written once at startup (RealMetadata/RobotType) is
+    carried into every run as a fallback for that run's robot type.
+    """
+    metadata_robot_type = None
+    for name, value in events:
+        if name == METADATA_ROBOT_TYPE_KEY and isinstance(value, str):
+            metadata_robot_type = value
+    runs = []
+    current = None
+    for name, value in events:
+        if name == MODE_KEY:
+            current = {}
+            runs.append(current)
+        if current is None:
+            continue
+        current[name] = value
+    for run in runs:
+        if METADATA_ROBOT_TYPE_KEY not in run and metadata_robot_type is not None:
+            run[METADATA_ROBOT_TYPE_KEY] = metadata_robot_type
+    return runs
 
 
 def extract_capture_run(path, verbose=False):
     """Extract one capture run from a log.
 
     Returns a dict with robot_type, mode, completed, metrics ({step: {metric: value}}),
-    or None if the log is not a usable capture run. When verbose is true, a one-line parse summary
-    (size, record count, elapsed time) is printed for every log.
+    or None if the log does not contain a completed CAPTURE run. When a log contains several runs,
+    the last completed CAPTURE run is used. When verbose is true, a one-line parse summary (size,
+    record count, elapsed time) is printed for every log.
     """
     stats = {}
+    runs = []
     started = time.perf_counter()
     try:
-        values = read_wpilog(path, stats)
+        read_wpilog(path, stats, run_groups=runs)
     except (OSError, WPILogFormatError) as error:
         print(f"WARNING: skipping {Path(path).name}: {error}", file=sys.stderr)
         return None
@@ -267,15 +304,20 @@ def extract_capture_run(path, verbose=False):
             f"{stats.get('records', 0):,} records in {time.perf_counter() - started:.2f}s"
         )
 
-    robot_type = values.get(ROBOT_TYPE_KEY) or values.get(METADATA_ROBOT_TYPE_KEY)
-    mode = values.get(MODE_KEY)
-    completed = values.get(COMPLETED_KEY) is True
+    values = None
+    for run in reversed(runs):
+        if run.get(MODE_KEY) == "CAPTURE" and run.get(COMPLETED_KEY) is True:
+            values = run
+            break
+    if values is None:
+        modes = ", ".join(str(run.get(MODE_KEY)) for run in runs) or "none"
+        print(
+            f"WARNING: skipping {Path(path).name}: no completed CAPTURE run (runs: {modes})",
+            file=sys.stderr,
+        )
+        return None
 
-    if mode != "CAPTURE":
-        return None
-    if not completed:
-        print(f"WARNING: skipping {Path(path).name}: capture run did not complete", file=sys.stderr)
-        return None
+    robot_type = values.get(ROBOT_TYPE_KEY) or values.get(METADATA_ROBOT_TYPE_KEY)
     if not isinstance(robot_type, str) or robot_type not in ROBOT_TYPES:
         print(
             f"WARNING: skipping {Path(path).name}: unknown robot type {robot_type!r}",
@@ -337,8 +379,14 @@ def trim_outliers(values):
     deviations = [abs(value - median) for value in values]
     mad = statistics.median(deviations)
     if mad == 0.0:
-        return list(values), 0
-    threshold = MAD_SCALE_THRESHOLD * MAD_NORMAL_SCALE * mad
+        if all(value == median for value in values):
+            return list(values), 0
+        # At least half the runs equal the median, so the raw MAD threshold (zero) would drop
+        # every other run. Fall back to a relative threshold so a gross outlier is still
+        # rejected without discarding small legitimate spread.
+        threshold = 0.5 * abs(median)
+    else:
+        threshold = MAD_SCALE_THRESHOLD * MAD_NORMAL_SCALE * mad
     kept = [value for value in values if abs(value - median) <= threshold]
     return kept, len(values) - len(kept)
 
@@ -369,6 +417,11 @@ def compute_bounds(
         )
         used = finite_values
         removed = 0
+    if removed > 0:
+        print(
+            f"WARNING: trimmed {removed} outlier run(s) for {metric_name}",
+            file=sys.stderr,
+        )
     ordered = sorted(used)
     if len(ordered) >= percentile_min_runs:
         low = percentile(ordered, PERCENTILE_LOW)
@@ -577,8 +630,44 @@ def render_java(baselines, source_summary, robot_type_filter=None, preserved_tab
     return "\n".join(lines)
 
 
-def render_report(baselines, source_summary, min_runs, margin_fraction, percentile_min_runs):
-    """Renders the human-readable baseline report markdown."""
+def extract_report_sections(report_text):
+    """Extracts per-robot markdown sections from an existing report, keyed by robot type."""
+    sections = {}
+    if not report_text:
+        return sections
+    current_type = None
+    current_lines = []
+    for line in report_text.splitlines():
+        if line.startswith("## "):
+            if current_type is not None:
+                sections[current_type] = "\n".join(current_lines).rstrip()
+            candidate = line[len("## ") :].strip()
+            current_type = candidate if candidate in ROBOT_TYPES else None
+            current_lines = [line]
+        elif current_type is not None:
+            current_lines.append(line)
+    if current_type is not None:
+        sections[current_type] = "\n".join(current_lines).rstrip()
+    return sections
+
+
+def render_report(
+    baselines,
+    source_summary,
+    min_runs,
+    margin_fraction,
+    percentile_min_runs,
+    preserved_sections=None,
+    preserved_types=(),
+):
+    """Renders the human-readable baseline report markdown.
+
+    `preserved_types` are robot types whose generated Java baselines were kept from the previous
+    output file; their previous report sections (`preserved_sections`) are carried over verbatim
+    (with a note) so the report stays consistent with the committed Java.
+    """
+    preserved_sections = preserved_sections or {}
+    preserved_types = [robot_type for robot_type in ROBOT_TYPES if robot_type in preserved_types]
     lines = [
         "# System Check Baselines",
         "",
@@ -591,24 +680,47 @@ def render_report(baselines, source_summary, min_runs, margin_fraction, percenti
         f"- Percentile bounds used at >= {percentile_min_runs} runs (p{PERCENTILE_LOW:g}/p{PERCENTILE_HIGH:g})",
         "",
     ]
-    if not baselines:
+    if not baselines and not preserved_types:
         lines += ["_No capture logs with enough runs were found._", ""]
         return "\n".join(lines)
 
-    for robot_type in sorted(baselines):
+    for robot_type in sorted(set(baselines) | set(preserved_types)):
+        if robot_type not in baselines:
+            section = preserved_sections.get(robot_type)
+            if section:
+                heading, _, body = section.partition("\n")
+                lines += [heading, ""]
+                lines.append(
+                    "_Preserved from the previous report; no capture runs for this robot type "
+                    "in this run._"
+                )
+                lines.append("")
+                if body.strip():
+                    lines += [body.strip(), ""]
+            else:
+                lines += [
+                    f"## {robot_type}",
+                    "",
+                    "_Baselines preserved from the previous generated Java file; no capture "
+                    "runs for this robot type in this run._",
+                    "",
+                ]
+            continue
         lines += [f"## {robot_type}", ""]
         logs = source_summary.get(robot_type, [])
         lines.append(f"Source logs ({len(logs)}): {', '.join(f'`{log}`' for log in logs)}")
         lines.append("")
         lines += [
-            "| Step | Metric | Runs | Observed min | Observed max | Baseline min | Baseline max |",
-            "| --- | --- | --- | --- | --- | --- | --- |",
+            "| Step | Metric | Runs | Runs removed | Observed min | Observed max "
+            "| Baseline min | Baseline max |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- |",
         ]
         for step in sorted(baselines[robot_type]):
             for metric in sorted(baselines[robot_type][step]):
                 bounds = baselines[robot_type][step][metric]
                 lines.append(
                     f"| {step} | {metric} | {bounds['runs_used']} | "
+                    f"{bounds.get('runs_removed', 0)} | "
                     f"{bounds['observed_min']:.4f} | {bounds['observed_max']:.4f} | "
                     f"{bounds['min']:.4f} | {bounds['max']:.4f} |"
                 )
@@ -700,10 +812,21 @@ def main(argv=None):
             file=sys.stderr,
         )
 
-    report_text = render_report(
-        baselines, source_summary, args.min_runs, args.margin_fraction, args.percentile_min_runs
-    )
     report_path = Path(args.report)
+    preserved_report_sections = {}
+    if report_path.exists():
+        preserved_report_sections = extract_report_sections(
+            report_path.read_text(encoding="utf-8")
+        )
+    report_text = render_report(
+        baselines,
+        source_summary,
+        args.min_runs,
+        args.margin_fraction,
+        args.percentile_min_runs,
+        preserved_sections=preserved_report_sections,
+        preserved_types=preserved_types,
+    )
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(report_text, encoding="utf-8")
 

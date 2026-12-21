@@ -246,6 +246,12 @@ class SystemCheckTest {
         SystemCheckResult.ERROR,
         MetricOutcome.evaluate(metric, Double.POSITIVE_INFINITY, BASELINE).result());
     assertEquals(SystemCheckResult.SKIPPED, MetricOutcome.evaluate(metric, 1000.0, null).result());
+    // Invalid measurements are reported as ERROR even when no baseline exists.
+    assertEquals(
+        SystemCheckResult.ERROR, MetricOutcome.evaluate(metric, Double.NaN, null).result());
+    assertEquals(
+        SystemCheckResult.ERROR,
+        MetricOutcome.evaluate(metric, Double.NEGATIVE_INFINITY, null).result());
   }
 
   @Test

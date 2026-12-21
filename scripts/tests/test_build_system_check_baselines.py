@@ -82,6 +82,26 @@ def capture_log(path, robot_type="COMPBOT", mode="CAPTURE", completed=True, metr
     write_wpilog(path, entries)
 
 
+def multi_run_log(path, runs):
+    """Writes one WPILOG containing several system check runs in order.
+
+    runs: list of dicts with keys mode, completed, metrics and optional robot_type.
+    """
+    entries = [("RealMetadata/RobotType", "string", "COMPBOT")]
+    for run in runs:
+        entries.append(("SystemCheck/RobotType", "string", run.get("robot_type", "COMPBOT")))
+        entries.append(("SystemCheck/Mode", "string", run["mode"]))
+        entries.append(("SystemCheck/Overall/Completed", "boolean", False))
+        for (step, metric), value in run.get("metrics", {}).items():
+            entries.append(
+                (f"SystemCheck/Steps/{step}/Metrics/{metric}/Value", "double", value)
+            )
+        entries.append(
+            ("SystemCheck/Overall/Completed", "boolean", run.get("completed", True))
+        )
+    write_wpilog(path, entries)
+
+
 def advantagekit_capture_log(
     path, robot_type="COMPBOT", mode="CAPTURE", completed=True, metrics=None
 ):
@@ -201,6 +221,50 @@ class TestWPILogReader(unittest.TestCase):
             )
             self.assertIsNone(baselines.extract_capture_run(incomplete_log))
 
+    def test_uses_last_completed_capture_run_in_multi_run_log(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "capture_then_check.wpilog"
+            multi_run_log(
+                path,
+                [
+                    {
+                        "mode": "CAPTURE",
+                        "completed": True,
+                        "metrics": {("HoodUp", "PositionDegrees"): 40.25},
+                    },
+                    {
+                        "mode": "CHECK",
+                        "completed": True,
+                        "metrics": {("HoodUp", "PositionDegrees"): 12.0},
+                    },
+                ],
+            )
+            run = baselines.extract_capture_run(path)
+            self.assertIsNotNone(run)
+            self.assertAlmostEqual(run["metrics"]["HoodUp"]["PositionDegrees"], 40.25)
+
+    def test_ignores_incomplete_later_capture_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "capture_then_interrupted.wpilog"
+            multi_run_log(
+                path,
+                [
+                    {
+                        "mode": "CAPTURE",
+                        "completed": True,
+                        "metrics": {("HoodUp", "PositionDegrees"): 40.25},
+                    },
+                    {
+                        "mode": "CAPTURE",
+                        "completed": False,
+                        "metrics": {("HoodUp", "PositionDegrees"): 99.0},
+                    },
+                ],
+            )
+            run = baselines.extract_capture_run(path)
+            self.assertIsNotNone(run)
+            self.assertAlmostEqual(run["metrics"]["HoodUp"]["PositionDegrees"], 40.25)
+
     def test_parses_advantagekit_prefixed_log(self):
         """Real AdvantageKit logs prefix every entry with /RealOutputs/ or /RealMetadata/."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -299,12 +363,60 @@ class TestBaselineStatistics(unittest.TestCase):
                 )
                 logs.append(path)
 
-            result, _ = baselines.build_baselines(logs, min_runs=5)
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                result, _ = baselines.build_baselines(logs, min_runs=5)
 
             position = result["COMPBOT"]["HoodUp"]["PositionDegrees"]
             self.assertEqual(position["runs_used"], 5)
             self.assertEqual(position["runs_removed"], 1)
             self.assertLess(position["max"], 200.0)
+            self.assertIn("trimmed 1 outlier run(s)", stderr.getvalue())
+
+    def test_trims_gross_outlier_when_median_deviation_is_zero(self):
+        kept, removed = baselines.trim_outliers([100.0, 100.0, 100.0, 100.0, 0.0])
+        self.assertEqual(removed, 1)
+        self.assertEqual(kept, [100.0, 100.0, 100.0, 100.0])
+
+        unchanged_kept, unchanged_removed = baselines.trim_outliers([2.0, 2.0, 2.0])
+        self.assertEqual(unchanged_removed, 0)
+        self.assertEqual(unchanged_kept, [2.0, 2.0, 2.0])
+
+    def test_report_preserves_sections_for_preserved_robot_types(self):
+        bounds = {
+            "min": 900.0,
+            "max": 1100.0,
+            "runs_used": 5,
+            "runs_removed": 0,
+            "observed_min": 950.0,
+            "observed_max": 1050.0,
+            "margin": 50.0,
+        }
+        previous_report = baselines.render_report(
+            {"WOODBOT": {"StepA": {"VelocityRpm": bounds}}},
+            {"WOODBOT": ["old_wood.wpilog"]},
+            5,
+            0.25,
+            10,
+        )
+        sections = baselines.extract_report_sections(previous_report)
+        self.assertIn("WOODBOT", sections)
+
+        report = baselines.render_report(
+            {"COMPBOT": {"StepB": {"VelocityRpm": bounds}}},
+            {"COMPBOT": ["new_comp.wpilog"]},
+            5,
+            0.25,
+            10,
+            preserved_sections=sections,
+            preserved_types=["WOODBOT"],
+        )
+
+        self.assertIn("## COMPBOT", report)
+        self.assertIn("new_comp.wpilog", report)
+        self.assertIn("## WOODBOT", report)
+        self.assertIn("old_wood.wpilog", report)
+        self.assertIn("Preserved from the previous report", report)
 
     def test_percentile_bounds_used_for_many_runs(self):
         values = [float(value) for value in range(1, 11)]
@@ -433,6 +545,19 @@ class TestBaselineStatistics(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
+            report.write_text(
+                baselines.render_report(
+                    {
+                        "COMPBOT": {"StepA": {"VelocityRpm": bounds}},
+                        "WOODBOT": {"StepA": {"VelocityRpm": bounds}},
+                    },
+                    {"COMPBOT": ["old_comp.wpilog"], "WOODBOT": ["old_wood.wpilog"]},
+                    5,
+                    0.25,
+                    10,
+                ),
+                encoding="utf-8",
+            )
             wood_declaration = baselines.extract_existing_robot_tables(
                 output.read_text(encoding="utf-8")
             )["WOODBOT"]
@@ -460,6 +585,10 @@ class TestBaselineStatistics(unittest.TestCase):
             regenerated = baselines.extract_existing_robot_tables(updated)
             self.assertIn('"Step"', regenerated["COMPBOT"])
             self.assertNotIn("StepA", regenerated["COMPBOT"])
+            updated_report = report.read_text(encoding="utf-8")
+            self.assertIn("## COMPBOT", updated_report)
+            self.assertIn("## WOODBOT", updated_report)
+            self.assertIn("old_wood.wpilog", updated_report)
 
     def test_renders_java_with_baseline_entries(self):
         bounds = {

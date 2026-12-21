@@ -29,8 +29,9 @@ public record MetricOutcome(
   /**
    * Evaluates a measured value against an optional baseline.
    *
-   * <p>Non-finite measurements are {@code ERROR}; missing baselines are {@code SKIPPED}; finite
-   * values outside the inclusive baseline band are {@code FAIL}.
+   * <p>Non-finite measurements are {@code ERROR} regardless of baseline availability; finite values
+   * with a missing baseline are {@code SKIPPED}; finite values outside the inclusive baseline band
+   * are {@code FAIL}.
    *
    * @param check the metric definition
    * @param measuredValue aggregated measured value
@@ -39,6 +40,17 @@ public record MetricOutcome(
    */
   public static MetricOutcome evaluate(
       MetricCheck check, double measuredValue, MetricBaseline baseline) {
+    if (!Double.isFinite(measuredValue)) {
+      return new MetricOutcome(
+          check.name(),
+          check.unit(),
+          check.aggregation(),
+          measuredValue,
+          baseline == null ? Double.NaN : baseline.min(),
+          baseline == null ? Double.NaN : baseline.max(),
+          SystemCheckResult.ERROR,
+          "InvalidMeasurement");
+    }
     if (baseline == null) {
       return new MetricOutcome(
           check.name(),
@@ -49,17 +61,6 @@ public record MetricOutcome(
           Double.NaN,
           SystemCheckResult.SKIPPED,
           "NoBaseline");
-    }
-    if (!Double.isFinite(measuredValue)) {
-      return new MetricOutcome(
-          check.name(),
-          check.unit(),
-          check.aggregation(),
-          measuredValue,
-          baseline.min(),
-          baseline.max(),
-          SystemCheckResult.ERROR,
-          "InvalidMeasurement");
     }
     if (!baseline.contains(measuredValue)) {
       return new MetricOutcome(
