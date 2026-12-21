@@ -51,13 +51,4 @@ public record SystemCheckStep(
     }
     metrics = List.copyOf(metrics);
   }
-
-  /**
-   * Returns the total time this step needs from actuation start to end of sampling, in seconds.
-   *
-   * @return settle + sample duration
-   */
-  public double totalSeconds() {
-    return settleSeconds + sampleSeconds;
-  }
 }

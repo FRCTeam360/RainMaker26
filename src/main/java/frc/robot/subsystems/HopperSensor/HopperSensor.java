@@ -82,11 +82,6 @@ public class HopperSensor extends SubsystemBase {
     return inputs.distanceMeters;
   }
 
-  /** Returns true when the hopper sensor detects a ball. */
-  public boolean isSensorActivated() {
-    return inputs.sensorActivated;
-  }
-
   /** Returns true when the hopper sensor is connected. */
   public boolean isConnected() {
     return inputs.connected;

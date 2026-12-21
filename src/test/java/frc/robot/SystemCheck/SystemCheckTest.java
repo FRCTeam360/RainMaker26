@@ -265,12 +265,39 @@ class SystemCheckTest {
         SystemCheckResult.combineSteps(
             List.of(SystemCheckResult.PASS, SystemCheckResult.FAIL, SystemCheckResult.SKIPPED)));
     assertEquals(
-        SystemCheckResult.PASS,
+        SystemCheckResult.SKIPPED,
         SystemCheckResult.combineSteps(List.of(SystemCheckResult.PASS, SystemCheckResult.SKIPPED)));
     assertEquals(
         SystemCheckResult.SKIPPED,
         SystemCheckResult.combineSteps(
             List.of(SystemCheckResult.SKIPPED, SystemCheckResult.SKIPPED)));
+  }
+
+  @Test
+  void partialBaselineStepReportsSkipped() {
+    MetricCheck passing = new MetricCheck("Passing", "unit", Aggregation.MEAN, () -> MEASURED_PASS);
+    MetricCheck missing = new MetricCheck("Missing", "unit", Aggregation.MEAN, () -> MEASURED_PASS);
+    SystemCheckStep step =
+        new SystemCheckStep(
+            "PartialStep",
+            () -> null,
+            STEP_SETTLE_SECONDS,
+            STEP_SAMPLE_SECONDS,
+            List.of(passing, missing),
+            () -> true,
+            true,
+            null);
+    FakeClock clock = new FakeClock();
+    SystemCheck check =
+        createCheck(
+            step, clock, (stepName, metricName) -> "Passing".equals(metricName) ? BASELINE : null);
+
+    List<StepOutcome> outcomes = runSingleStep(check, clock, SystemCheckMode.CHECK);
+
+    assertEquals(1, outcomes.size());
+    assertEquals(SystemCheckResult.SKIPPED, outcomes.get(0).result());
+    assertEquals(SystemCheckResult.PASS, outcomes.get(0).metrics().get(0).result());
+    assertEquals(SystemCheckResult.SKIPPED, outcomes.get(0).metrics().get(1).result());
   }
 
   @Test

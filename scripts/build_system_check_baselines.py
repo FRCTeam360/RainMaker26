@@ -63,7 +63,6 @@ PERCENTILE_LOW = 5.0
 PERCENTILE_HIGH = 95.0
 MAD_SCALE_THRESHOLD = 3.0
 MAD_NORMAL_SCALE = 1.4826
-MIN_VALID_METRICS = 1
 
 # Lower bounds on the margin added around observed values, keyed by metric name suffix (units).
 # Prevents bands collapsing to zero width when nominal runs are nearly identical.

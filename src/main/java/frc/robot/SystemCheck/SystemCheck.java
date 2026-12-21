@@ -52,13 +52,13 @@ public class SystemCheck {
   private final Set<Subsystem> requiredSubsystems;
   private final Alert[] stepAlerts;
   private final Runnable stopAll;
+  private final Runnable finalStow;
   private final BaselineResolver baselines;
   private final DoubleSupplier clockSeconds;
 
   private final List<StepOutcome> lastOutcomes = new ArrayList<>();
   private SystemCheckMode activeMode = SystemCheckMode.CHECK;
   private int failedCount = 0;
-  private boolean runComplete = false;
 
   /**
    * Creates a system check.
@@ -69,7 +69,25 @@ public class SystemCheck {
    * @param baselines resolver for generated baselines
    */
   public SystemCheck(List<SystemCheckStep> steps, Runnable stopAll, BaselineResolver baselines) {
-    this(steps, stopAll, baselines, Timer::getFPGATimestamp);
+    this(steps, stopAll, () -> {}, baselines, Timer::getFPGATimestamp);
+  }
+
+  /**
+   * Creates a system check with a final stow action run after a normal (non-interrupted) finish.
+   *
+   * @param steps steps to run, in order
+   * @param stopAll action that stops all actuated subsystems (run after every step and on
+   *     interrupt)
+   * @param finalStow action that parks position-controlled actuators at their resting setpoints;
+   *     skipped on interruption so an interrupted run leaves only the stop-all state
+   * @param baselines resolver for generated baselines
+   */
+  public SystemCheck(
+      List<SystemCheckStep> steps,
+      Runnable stopAll,
+      Runnable finalStow,
+      BaselineResolver baselines) {
+    this(steps, stopAll, finalStow, baselines, Timer::getFPGATimestamp);
   }
 
   /**
@@ -85,8 +103,18 @@ public class SystemCheck {
       Runnable stopAll,
       BaselineResolver baselines,
       DoubleSupplier clockSeconds) {
+    this(steps, stopAll, () -> {}, baselines, clockSeconds);
+  }
+
+  SystemCheck(
+      List<SystemCheckStep> steps,
+      Runnable stopAll,
+      Runnable finalStow,
+      BaselineResolver baselines,
+      DoubleSupplier clockSeconds) {
     this.steps = List.copyOf(steps);
     this.stopAll = stopAll;
+    this.finalStow = finalStow;
     this.baselines = baselines;
     this.clockSeconds = clockSeconds;
     this.requiredSubsystems = collectSubsystems(this.steps);
@@ -128,6 +156,8 @@ public class SystemCheck {
               stopAll.run();
               if (interrupted) {
                 Logger.recordOutput(LOG_ROOT + "/Overall/Completed", false);
+              } else {
+                finalStow.run();
               }
             });
     return runner.withInterruptBehavior(InterruptionBehavior.kCancelIncoming);
@@ -158,14 +188,8 @@ public class SystemCheck {
     return new StepCommand(step, stepIndex, mode);
   }
 
-  /** Returns true when the most recent run reached its normal end (not interrupted). */
-  boolean isRunComplete() {
-    return runComplete;
-  }
-
   private void beginRun(SystemCheckMode mode) {
     activeMode = mode;
-    runComplete = false;
     failedCount = 0;
     lastOutcomes.clear();
     for (Alert alert : stepAlerts) {
@@ -181,7 +205,6 @@ public class SystemCheck {
   }
 
   private void finishRun() {
-    runComplete = true;
     List<SystemCheckResult> results = new ArrayList<>(lastOutcomes.size());
     for (StepOutcome outcome : lastOutcomes) {
       results.add(outcome.result());
@@ -193,7 +216,9 @@ public class SystemCheck {
     Logger.recordOutput(LOG_ROOT + "/Overall/Completed", true);
     Logger.recordOutput(LOG_ROOT + "/Overall/Result", overall.name());
     Logger.recordOutput(LOG_ROOT + "/Overall/FailedCount", failedCount);
-    SmartDashboard.putBoolean("SystemCheck/Passed", overall == SystemCheckResult.PASS);
+    if (activeMode == SystemCheckMode.CHECK) {
+      SmartDashboard.putBoolean("SystemCheck/Passed", overall == SystemCheckResult.PASS);
+    }
     SmartDashboard.putString("SystemCheck/Summary", buildSummary());
   }
 

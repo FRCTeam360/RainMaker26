@@ -38,7 +38,7 @@ public enum SystemCheckResult {
         case SKIPPED -> anySkip = true;
       }
     }
-    return combineFlags(anyError, anyFail, anyPass);
+    return combineFlags(anyError, anyFail, anySkip, anyPass);
   }
 
   /**
@@ -63,16 +63,19 @@ public enum SystemCheckResult {
         case SKIPPED -> anySkip = true;
       }
     }
-    return combineFlags(anyError, anyFail, anyPass);
+    return combineFlags(anyError, anyFail, anySkip, anyPass);
   }
 
   private static SystemCheckResult combineFlags(
-      boolean anyError, boolean anyFail, boolean anyPass) {
+      boolean anyError, boolean anyFail, boolean anySkip, boolean anyPass) {
     if (anyError) {
       return ERROR;
     }
     if (anyFail) {
       return FAIL;
+    }
+    if (anySkip) {
+      return SKIPPED;
     }
     if (anyPass) {
       return PASS;

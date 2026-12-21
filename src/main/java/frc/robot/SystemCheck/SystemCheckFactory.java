@@ -105,9 +105,17 @@ public final class SystemCheckFactory {
           intakePivot.stop();
           hopperRoller.stop();
         };
+    // Restore the resting posture the original systems test ended in: pivot stowed and hood down,
+    // held by their position controllers rather than left at zero duty.
+    Runnable finalStow =
+        () -> {
+          intakePivot.setPosition(INTAKE_PIVOT_STOWED_DEGREES);
+          hood.setPositionSmooth(HOOD_TEST_DOWN_DEGREES);
+        };
     return new SystemCheck(
         steps,
         stopAll,
+        finalStow,
         (stepName, metricName) ->
             SystemCheckBaselines.get(Constants.getRobotType(), stepName, metricName));
   }

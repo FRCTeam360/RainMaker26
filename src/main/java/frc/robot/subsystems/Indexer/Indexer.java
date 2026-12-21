@@ -115,11 +115,6 @@ public class Indexer extends StateMachineSubsystem<IndexerIOInputsAutoLogged, In
     return inputs.statorCurrent;
   }
 
-  /** Returns true when the indexer's capacity sensor is activated. */
-  public boolean isSensorActivated() {
-    return inputs.sensorActivated;
-  }
-
   // Command factory methods
 
   public Command setDutyCycleCommand(double value) {
