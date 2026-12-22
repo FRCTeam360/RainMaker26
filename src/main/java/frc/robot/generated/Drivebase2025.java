@@ -82,6 +82,11 @@ public class Drivebase2025 {
 
   // CAN bus that the devices are located on;
   // All swerve devices must share the same CAN bus
+  // TODO: Confirm the physical 2025 drivebase CAN topology before running DRIVEBASE_2025. This
+  // is the Tuner X generator placeholder ("Default Name" plus a nonexistent hoot file); the
+  // upstream source uses new CANBus("") (system default / roboRIO bus). If no CANivore named
+  // "Default Name" exists, every swerve device is unreachable; if that name resolves to the
+  // roboRIO bus, kFrontRightSteerMotorId = 1 collides with Constants.IOConstants.PDH_CAN_ID = 1.
   public static final CANBus kCANBus = new CANBus("Default Name", "./logs/example.hoot");
 
   // Measured robot speed (m/s) at 12 V applied output;

@@ -87,6 +87,11 @@ public class Drivebase2024 {
   // CAN bus that the devices are located on;
   // All swerve devices must share the same CAN bus
   // The 2024 drivebase export has every device on the roboRIO CAN bus ("rio").
+  // TODO: CAN ID conflict - this file puts every swerve device on "rio" with IDs 1-13, so
+  // kFrontRightSteerMotorId = 1 collides with Constants.IOConstants.PDH_CAN_ID = 1, which
+  // Robot.java opens on "rio" for every real robot. Resolve before running DRIVEBASE_2024: move
+  // the swerve devices to a CANivore bus, change the PDH CAN ID/bus for this robot type, or
+  // reassign the swerve CAN IDs (e.g. not 1) and regenerate this file.
   public static final CANBus kCANBus = new CANBus("rio");
 
   // Measured robot speed (m/s) at 12 V applied output;

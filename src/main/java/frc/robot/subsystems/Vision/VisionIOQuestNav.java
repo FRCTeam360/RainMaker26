@@ -73,9 +73,10 @@ public class VisionIOQuestNav implements VisionIO {
     inputs.batteryPercent = batteryPercent;
     inputs.deviceLatencyMs = questNav.getLatency();
 
+    // getAllUnreadPoseFrames() drains the queue oldest-first and consumes every frame, so the loop
+    // must visit all of them: keeping the first MAX_POSE_OBSERVATIONS would discard the newest
+    // poses. Once the buffer is full, shift left so the retained window stays oldest to newest.
     for (PoseFrame frame : questNav.getAllUnreadPoseFrames()) {
-      if (inputs.observationCount >= MAX_POSE_OBSERVATIONS) break;
-
       if (!frame.isTracking() || !connected) {
         continue;
       }
@@ -89,9 +90,17 @@ public class VisionIOQuestNav implements VisionIO {
       // associates this pose with the robot state it was actually captured at.
       double captureTimestamp = frame.dataTimestamp() - CAPTURE_TO_ROBOT_LATENCY_SECONDS;
 
-      inputs.poseObservations[inputs.observationCount++] =
+      PoseObservation observation =
           new PoseObservation(
               captureTimestamp, robotPose, 0.0, 0, 0.0, PoseObservationType.QUESTNAV);
+
+      if (inputs.observationCount < MAX_POSE_OBSERVATIONS) {
+        inputs.poseObservations[inputs.observationCount++] = observation;
+      } else {
+        System.arraycopy(
+            inputs.poseObservations, 1, inputs.poseObservations, 0, MAX_POSE_OBSERVATIONS - 1);
+        inputs.poseObservations[MAX_POSE_OBSERVATIONS - 1] = observation;
+      }
     }
   }
 

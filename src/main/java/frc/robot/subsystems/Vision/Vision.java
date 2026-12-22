@@ -19,6 +19,7 @@ import frc.robot.subsystems.Vision.VisionIO.PoseObservation;
 import frc.robot.subsystems.Vision.VisionIO.PoseObservationType;
 import frc.robot.utils.FieldConstants;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -161,6 +162,13 @@ public class Vision extends SubsystemBase {
       VisionIOInputsAutoLogged input = visionInputs.get(key);
 
       entry.getValue().updateInputs(input);
+
+      // Unused slots are logged, so keep them at the sentinel rather than stale observations
+      Arrays.fill(
+          input.poseObservations,
+          input.observationCount,
+          VisionIO.MAX_POSE_OBSERVATIONS,
+          VisionIO.NO_OBSERVATION);
       Logger.processInputs(cachedLogKeys.get(key), input);
     }
 

@@ -598,6 +598,9 @@ public final class Constants {
     public static final AngularVelocity maxAngularVelocity = RevolutionsPerSecond.of(4.0);
 
     // === CANBUS ===
+    // TODO: Confirm the 2025 drivebase CAN bus before running DRIVEBASE_2025. This is the Tuner X
+    // generator placeholder ("Default Name"); keep it consistent with Drivebase2025.kCANBus, which
+    // also needs its bus confirmed (upstream uses new CANBus("") / the roboRIO bus).
     public static final CANBus CANBUS = new CANBus("Default Name");
 
     // === PLACEHOLDER SHOOTING INFO ===
@@ -680,6 +683,11 @@ public final class Constants {
 
     // === CANBUS ===
     // The 2024 drivebase export puts every device on the roboRIO CAN bus.
+    // TODO: CAN ID conflict - Drivebase2024 puts every swerve device on "rio" with IDs 1-13, so
+    // kFrontRightSteerMotorId = 1 collides with IOConstants.PDH_CAN_ID = 1, which Robot.java
+    // opens on "rio" for every real robot. Resolve before running DRIVEBASE_2024 (move swerve to
+    // a CANivore bus, change the PDH CAN ID/bus for this robot type, or reassign the swerve CAN
+    // IDs and regenerate).
     public static final CANBus CANBUS = RIO_CANBUS;
 
     // === PLACEHOLDER SHOOTING INFO ===
