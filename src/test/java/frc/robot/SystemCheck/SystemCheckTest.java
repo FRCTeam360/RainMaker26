@@ -144,6 +144,41 @@ class SystemCheckTest {
   }
 
   @Test
+  void failsWhenDeviceDisconnectsMidStep() {
+    FakeClock clock = new FakeClock();
+    boolean[] connected = {true};
+    MetricCheck check = new MetricCheck("Value", "unit", Aggregation.MEAN, () -> MEASURED_PASS);
+    SystemCheckStep step =
+        new SystemCheckStep(
+            "DropStep",
+            () -> null,
+            STEP_SETTLE_SECONDS,
+            STEP_SAMPLE_SECONDS,
+            List.of(check),
+            () -> connected[0],
+            true,
+            null);
+    SystemCheck systemCheck = createCheck(step, clock, (s, m) -> BASELINE);
+
+    Command command =
+        systemCheck.createStepCommand(systemCheck.steps().get(0), 0, SystemCheckMode.CHECK);
+    command.initialize();
+    clock.advance(LOOP_SECONDS);
+    command.execute();
+    connected[0] = false;
+    clock.advance(LOOP_SECONDS);
+    command.execute();
+
+    assertTrue(command.isFinished(), "Step must end as soon as the device disconnects");
+    command.end(false);
+
+    List<StepOutcome> outcomes = systemCheck.getLastOutcomes();
+    assertEquals(1, outcomes.size());
+    assertEquals(SystemCheckResult.FAIL, outcomes.get(0).result());
+    assertEquals("Disconnected", outcomes.get(0).reason());
+  }
+
+  @Test
   void skipsWhenHardwareNotPresent() {
     FakeClock clock = new FakeClock();
     SystemCheck check =

@@ -249,10 +249,16 @@ public class SystemCheck {
         activeMode == SystemCheckMode.CAPTURE
             ? SystemCheckResult.SKIPPED
             : SystemCheckResult.combineSteps(results);
+    // A run only produced evidence when at least one step was actually evaluated. With no
+    // hardware, no baselines, or a CAPTURE run, every step is SKIPPED and the run is inconclusive;
+    // publishing Passed=false there would read as a failure on the driver station.
+    boolean evaluated = overall != SystemCheckResult.SKIPPED;
     Logger.recordOutput(LOG_ROOT + "/Overall/Completed", true);
     Logger.recordOutput(LOG_ROOT + "/Overall/Result", overall.name());
+    Logger.recordOutput(LOG_ROOT + "/Overall/Evaluated", evaluated);
     Logger.recordOutput(LOG_ROOT + "/Overall/FailedCount", failedCount);
-    if (activeMode == SystemCheckMode.CHECK) {
+    SmartDashboard.putString("SystemCheck/Result", overall.name());
+    if (activeMode == SystemCheckMode.CHECK && evaluated) {
       SmartDashboard.putBoolean("SystemCheck/Passed", overall == SystemCheckResult.PASS);
     }
     SmartDashboard.putString("SystemCheck/Summary", buildSummary());
@@ -298,7 +304,6 @@ public class SystemCheck {
 
     private double startTimeSeconds;
     private double elapsedSeconds;
-    private boolean connected;
     private Command activeCommand;
 
     private StepCommand(SystemCheckStep step, int stepIndex, SystemCheckMode mode) {
@@ -314,8 +319,7 @@ public class SystemCheck {
       startTimeSeconds = clockSeconds.getAsDouble();
       elapsedSeconds = 0.0;
       activeCommand = null;
-      connected = step.hardwarePresent() && step.connected().getAsBoolean();
-      if (!connected) {
+      if (!isConnected()) {
         return;
       }
       Command command = step.actuation().get();
@@ -328,10 +332,22 @@ public class SystemCheck {
       }
     }
 
+    /**
+     * Returns whether the step's hardware is present and reporting itself connected.
+     *
+     * <p>Re-read every cycle rather than latched at step start, so a device that drops out mid-step
+     * ends the step as a disconnect instead of silently finishing with stale readings.
+     *
+     * @return true when actuation and sampling are valid
+     */
+    private boolean isConnected() {
+      return step.hardwarePresent() && step.connected().getAsBoolean();
+    }
+
     @Override
     public void execute() {
       elapsedSeconds = clockSeconds.getAsDouble() - startTimeSeconds;
-      if (!connected) {
+      if (!isConnected()) {
         return;
       }
       if (activeCommand != null) {
@@ -354,7 +370,7 @@ public class SystemCheck {
 
     @Override
     public boolean isFinished() {
-      if (!connected) {
+      if (!isConnected()) {
         return true;
       }
       return elapsedSeconds >= step.settleSeconds() + step.sampleSeconds();
@@ -367,19 +383,25 @@ public class SystemCheck {
         activeCommand = null;
       }
       StepOutcome outcome = evaluate(interrupted);
-      logOutcome(outcome, hasSamples(interrupted));
+      logOutcome(outcome, hasValidSamples(interrupted));
       recordOutcome(stepIndex, outcome);
     }
 
-    private boolean hasSamples(boolean interrupted) {
-      return connected && !interrupted;
+    /**
+     * Returns whether the sample window produced readings worth logging as a baseline sample.
+     *
+     * @param interrupted whether the step was interrupted
+     * @return true when the step ran its full window with the hardware still connected
+     */
+    private boolean hasValidSamples(boolean interrupted) {
+      return !interrupted && isConnected();
     }
 
     private StepOutcome evaluate(boolean interrupted) {
       if (!step.hardwarePresent()) {
         return skippedStep(NO_HARDWARE_REASON);
       }
-      if (!connected) {
+      if (!isConnected()) {
         return skippedStep(DISCONNECTED_REASON, SystemCheckResult.FAIL);
       }
       if (interrupted) {

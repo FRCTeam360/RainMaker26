@@ -265,6 +265,62 @@ class TestWPILogReader(unittest.TestCase):
             self.assertIsNotNone(run)
             self.assertAlmostEqual(run["metrics"]["HoodUp"]["PositionDegrees"], 40.25)
 
+    def test_extracts_every_completed_capture_run_from_one_log(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "many_captures.wpilog"
+            multi_run_log(
+                path,
+                [
+                    {
+                        "mode": "CAPTURE",
+                        "completed": True,
+                        "metrics": {("HoodUp", "PositionDegrees"): 40.25},
+                    },
+                    {
+                        "mode": "CAPTURE",
+                        "completed": False,
+                        "metrics": {("HoodUp", "PositionDegrees"): 99.0},
+                    },
+                    {
+                        "mode": "CHECK",
+                        "completed": True,
+                        "metrics": {("HoodUp", "PositionDegrees"): 12.0},
+                    },
+                    {
+                        "mode": "CAPTURE",
+                        "completed": True,
+                        "metrics": {("HoodUp", "PositionDegrees"): 41.5},
+                    },
+                ],
+            )
+            runs = baselines.extract_capture_runs(path)
+
+            self.assertEqual(len(runs), 2)
+            self.assertAlmostEqual(runs[0]["metrics"]["HoodUp"]["PositionDegrees"], 40.25)
+            self.assertAlmostEqual(runs[1]["metrics"]["HoodUp"]["PositionDegrees"], 41.5)
+
+    def test_baseline_uses_all_capture_runs_in_one_log(self):
+        """Five capture runs inside a single log are five samples, not one."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "one_boot.wpilog"
+            multi_run_log(
+                path,
+                [
+                    {
+                        "mode": "CAPTURE",
+                        "completed": True,
+                        "metrics": {("HoodUp", "PositionDegrees"): 40.0 + index},
+                    }
+                    for index in range(5)
+                ],
+            )
+
+            result, sources = baselines.build_baselines([path], min_runs=5)
+
+            position = result["COMPBOT"]["HoodUp"]["PositionDegrees"]
+            self.assertEqual(position["runs_used"], 5)
+            self.assertEqual(len(sources["COMPBOT"]), 5)
+
     def test_parses_advantagekit_prefixed_log(self):
         """Real AdvantageKit logs prefix every entry with /RealOutputs/ or /RealMetadata/."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -381,6 +437,31 @@ class TestBaselineStatistics(unittest.TestCase):
         unchanged_kept, unchanged_removed = baselines.trim_outliers([2.0, 2.0, 2.0])
         self.assertEqual(unchanged_removed, 0)
         self.assertEqual(unchanged_kept, [2.0, 2.0, 2.0])
+
+    def test_keeps_non_zero_runs_when_median_and_deviation_are_zero(self):
+        """A metric whose median is zero has no usable MAD scale; nothing may be trimmed."""
+        kept, removed = baselines.trim_outliers([0.0, 0.0, 0.0, 0.0, 5.0])
+        self.assertEqual(removed, 0)
+        self.assertEqual(kept, [0.0, 0.0, 0.0, 0.0, 5.0])
+
+    def test_bounds_cover_spread_for_zero_median_metric(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            logs = []
+            values = [0.0, 0.0, 0.0, 0.0, 5.0]
+            for index, value in enumerate(values):
+                path = Path(tmp) / f"run_{index}.wpilog"
+                capture_log(
+                    path,
+                    metrics={("FlywheelSpindown", "VelocityMotor0Rpm"): value},
+                )
+                logs.append(path)
+
+            result, _ = baselines.build_baselines(logs, min_runs=5)
+
+            velocity = result["COMPBOT"]["FlywheelSpindown"]["VelocityMotor0Rpm"]
+            self.assertEqual(velocity["runs_removed"], 0)
+            self.assertLessEqual(velocity["min"], 0.0)
+            self.assertGreaterEqual(velocity["max"], 5.0)
 
     def test_report_preserves_sections_for_preserved_robot_types(self):
         bounds = {

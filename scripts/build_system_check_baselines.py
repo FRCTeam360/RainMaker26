@@ -282,13 +282,15 @@ def group_run_events(events):
     return runs
 
 
-def extract_capture_run(path, verbose=False):
-    """Extract one capture run from a log.
+def extract_capture_runs(path, verbose=False):
+    """Extract every completed capture run from a log.
 
-    Returns a dict with robot_type, mode, completed, metrics ({step: {metric: value}}),
-    or None if the log does not contain a completed CAPTURE run. When a log contains several runs,
-    the last completed CAPTURE run is used. When verbose is true, a one-line parse summary (size,
-    record count, elapsed time) is printed for every log.
+    AdvantageKit writes one log per robot runtime, so a single log can contain several capture
+    runs (one per press of the capture binding). Every completed CAPTURE run is returned, in log
+    order, as a dict with robot_type, mode, completed, metrics ({step: {metric: value}}) and path.
+    Returns an empty list when the log has no completed CAPTURE run, and prints a warning
+    explaining why. When verbose is true, a one-line parse summary (size, record count, elapsed
+    time) is printed for every log.
     """
     stats = {}
     runs = []
@@ -297,59 +299,79 @@ def extract_capture_run(path, verbose=False):
         read_wpilog(path, stats, run_groups=runs)
     except (OSError, WPILogFormatError) as error:
         print(f"WARNING: skipping {Path(path).name}: {error}", file=sys.stderr)
-        return None
+        return []
     if verbose:
         print(
             f"Parsed {Path(path).name}: {stats.get('bytes', 0) / 1.0e6:.1f} MB, "
             f"{stats.get('records', 0):,} records in {time.perf_counter() - started:.2f}s"
         )
 
-    values = None
-    for run in reversed(runs):
-        if run.get(MODE_KEY) == "CAPTURE" and run.get(COMPLETED_KEY) is True:
-            values = run
-            break
-    if values is None:
+    capture_runs = [
+        run
+        for run in runs
+        if run.get(MODE_KEY) == "CAPTURE" and run.get(COMPLETED_KEY) is True
+    ]
+    if not capture_runs:
         modes = ", ".join(str(run.get(MODE_KEY)) for run in runs) or "none"
         print(
             f"WARNING: skipping {Path(path).name}: no completed CAPTURE run (runs: {modes})",
             file=sys.stderr,
         )
-        return None
+        return []
 
-    robot_type = values.get(ROBOT_TYPE_KEY) or values.get(METADATA_ROBOT_TYPE_KEY)
-    if not isinstance(robot_type, str) or robot_type not in ROBOT_TYPES:
-        print(
-            f"WARNING: skipping {Path(path).name}: unknown robot type {robot_type!r}",
-            file=sys.stderr,
-        )
-        return None
-
-    metrics = {}
-    for name, value in values.items():
-        match = METRIC_VALUE_PATTERN.match(name)
-        if not match:
-            continue
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            continue
-        if not math.isfinite(value):
+    extracted = []
+    for values in capture_runs:
+        robot_type = values.get(ROBOT_TYPE_KEY) or values.get(METADATA_ROBOT_TYPE_KEY)
+        if not isinstance(robot_type, str) or robot_type not in ROBOT_TYPES:
             print(
-                f"WARNING: skipping non-finite {name} in {Path(path).name}",
+                f"WARNING: skipping a capture run in {Path(path).name}: "
+                f"unknown robot type {robot_type!r}",
                 file=sys.stderr,
             )
             continue
-        step, metric = match.groups()
-        metrics.setdefault(step, {})[metric] = float(value)
 
-    if not metrics:
-        print(f"WARNING: skipping {Path(path).name}: no metric values found", file=sys.stderr)
-        return None
+        metrics = {}
+        for name, value in values.items():
+            match = METRIC_VALUE_PATTERN.match(name)
+            if not match:
+                continue
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                continue
+            if not math.isfinite(value):
+                print(
+                    f"WARNING: skipping non-finite {name} in {Path(path).name}",
+                    file=sys.stderr,
+                )
+                continue
+            step, metric = match.groups()
+            metrics.setdefault(step, {})[metric] = float(value)
 
-    return {
-        "path": Path(path).name,
-        "robot_type": robot_type,
-        "metrics": metrics,
-    }
+        if not metrics:
+            print(
+                f"WARNING: skipping a capture run in {Path(path).name}: no metric values found",
+                file=sys.stderr,
+            )
+            continue
+
+        extracted.append(
+            {
+                "path": Path(path).name,
+                "robot_type": robot_type,
+                "metrics": metrics,
+            }
+        )
+
+    return extracted
+
+
+def extract_capture_run(path, verbose=False):
+    """Extract the last completed capture run from a log.
+
+    Thin wrapper around `extract_capture_runs` kept for callers that only need one run (the
+    baseline builder collects every run). Returns None when the log has no completed CAPTURE run.
+    """
+    runs = extract_capture_runs(path, verbose=verbose)
+    return runs[-1] if runs else None
 
 
 def percentile(sorted_values, percent):
@@ -380,6 +402,12 @@ def trim_outliers(values):
     mad = statistics.median(deviations)
     if mad == 0.0:
         if all(value == median for value in values):
+            return list(values), 0
+        if median == 0.0:
+            # Most runs sit at zero, so the MAD carries no scale information. Every relative
+            # threshold collapses to zero here and would discard every non-zero run, emitting a
+            # band around zero that a healthy robot then fails. Keep all runs and let the margin
+            # absorb the spread.
             return list(values), 0
         # At least half the runs equal the median, so the raw MAD threshold (zero) would drop
         # every other run. Fall back to a relative threshold so a gross outlier is still
@@ -451,12 +479,10 @@ def build_baselines(logs, min_runs=DEFAULT_MIN_RUNS, margin_fraction=DEFAULT_MAR
     """
     runs_by_type = {}
     for log in logs:
-        run = extract_capture_run(log, verbose=verbose)
-        if run is None:
-            continue
-        if robot_type_filter and run["robot_type"] != robot_type_filter:
-            continue
-        runs_by_type.setdefault(run["robot_type"], []).append(run)
+        for run in extract_capture_runs(log, verbose=verbose):
+            if robot_type_filter and run["robot_type"] != robot_type_filter:
+                continue
+            runs_by_type.setdefault(run["robot_type"], []).append(run)
 
     baselines = {}
     for robot_type, runs in sorted(runs_by_type.items()):
